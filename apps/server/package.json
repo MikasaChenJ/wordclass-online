@@ -1,0 +1,39 @@
+{
+  "name": "@wordclass/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json",
+    "test": "vitest run",
+    "migrate": "tsx src/db/migrate-cli.ts",
+    "bootstrap": "tsx src/bootstrap-cli.ts",
+    "bootstrap:platform": "tsx src/platform-bootstrap-cli.ts",
+    "demo": "tsx test/demo.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.0.0",
+    "@node-rs/argon2": "^2.0.2",
+    "@pdf-lib/fontkit": "1.1.1",
+    "esbuild": "0.28.2",
+    "fastify": "^5.2.0",
+    "fflate": "0.8.3",
+    "lucide-react": "1.75.0",
+    "pdf-lib": "1.17.1",
+    "pg": "^8.16.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "read-excel-file": "9.3.20",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.30",
+    "@types/pg": "^8.15.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.0"
+  }
+}

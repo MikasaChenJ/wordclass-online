@@ -1,0 +1,17 @@
+{
+  "name": "wordclass-online",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "lint": "oxlint apps",
+    "demo": "pnpm --filter @wordclass/server demo"
+  },
+  "devDependencies": {
+    "oxlint": "^1.0.0",
+    "typescript": "^5.8.3"
+  }
+}

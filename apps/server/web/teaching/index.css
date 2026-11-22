@@ -1,0 +1,92 @@
+:host {
+  --mint: #c9f1e5;
+  --mint-soft: #e6f8f2;
+  --green: #19a47f;
+  --green-deep: #0f8b6a;
+  --green-btn: #2fb58b;
+  --green-solid: #1dab80;
+  --yellow-btn: #fbb034;
+  --amber: #f5a000;
+  --red: #f46b6b;
+  --ink: #1b2724;
+  --ink-2: #4d5c57;
+  --ink-3: #8a9a94;
+  --line: #e3ebe8;
+  --grey-btn: #d6dcd9;
+  --glow: 255, 150, 50;
+
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: #fff;
+  /* 所有尺寸用 rem：窗口宽 1600px 时 1rem = 16px，随腾讯会议共享窗口等比缩放 */
+  font-size: clamp(11px, 1vw, 20px);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; }
+h1, h2, h3, p, dl, dd, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+button { font: inherit; color: inherit; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--ink-3); }
+
+/* ---- 胶囊按钮 ---- */
+.btn-pill {
+  display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+  height: 3.3rem; padding: 0 2rem;
+  border: 0; border-radius: 999px;
+  color: #fff; font-size: 1.25rem; font-weight: 700; letter-spacing: .02em;
+  cursor: pointer; white-space: nowrap;
+  box-shadow: 0 .2rem 0 rgba(0, 0, 0, .13);
+  transition: transform .12s, filter .12s, box-shadow .12s;
+}
+.btn-pill:hover:not(:disabled) { filter: brightness(1.05); }
+.btn-pill:active:not(:disabled) { transform: translateY(.12rem); box-shadow: 0 .08rem 0 rgba(0, 0, 0, .13); }
+.btn-pill:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+.btn-pill:focus-visible, .circle-btn:focus-visible, .row-main:focus-visible, .tool-btn:focus-visible, .chip-btn:focus-visible {
+  outline: .18rem solid var(--green-deep); outline-offset: .15rem;
+}
+.btn-green { background: var(--green-btn); }
+.btn-yellow { background: var(--yellow-btn); }
+.btn-white { background: #fff; color: var(--green-deep); }
+
+/* ---- 开课页 ---- */
+.start { min-height: 100vh; display: grid; place-items: center; padding: 2rem; background: #fff; }
+.start-panel {
+  position: relative; width: min(38rem, 100%);
+  display: grid; gap: 1.1rem;
+  padding: 3.6rem 2.6rem 2.4rem;
+  border-radius: 2rem; background: var(--mint);
+}
+.start-badge {
+  position: absolute; left: 50%; top: -1.2rem; transform: translateX(-50%);
+  padding: .7rem 3rem; border-radius: 0 0 1.1rem 1.1rem;
+  background: linear-gradient(180deg, #3dcb9e, #1ca97f); color: #fff;
+  font-size: 1.4rem; font-weight: 800; letter-spacing: .08em;
+  box-shadow: 0 .3rem 0 rgba(16, 110, 82, .18);
+}
+.start-panel h1 { font-size: 1.7rem; font-weight: 800; color: var(--green-deep); text-align: center; }
+.start-sub { text-align: center; color: var(--ink-2); font-size: 1.05rem; }
+.field { display: grid; gap: .5rem; justify-items: center; margin-top: .6rem; }
+.field-label { font-size: 1rem; color: var(--ink-2); font-weight: 600; }
+.segmented { display: inline-flex; padding: .3rem; gap: .3rem; border-radius: 999px; background: rgba(255, 255, 255, .6); }
+.segmented button { height: 2.7rem; padding: 0 1.8rem; border: 0; border-radius: 999px; background: transparent; color: var(--ink-2); font-size: 1.1rem; font-weight: 600; cursor: pointer; }
+.segmented button.is-on { background: #fff; color: var(--green-deep); box-shadow: 0 .1rem .3rem rgba(15, 139, 106, .2); }
+.start-actions { display: flex; gap: .8rem; justify-content: center; flex-wrap: wrap; margin-top: 1rem; }
+.start-hint { text-align: center; font-size: .95rem; color: var(--ink-2); }
+.start-cache { text-align: center; font-size: .85rem; color: var(--ink-2); opacity: .8; }
+.start-cache button { margin-left: .6rem; padding: 0; border: 0; background: none; color: var(--green-deep); font-size: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.start-cache button:disabled { opacity: .4; cursor: default; text-decoration: none; }
+
+/* ---- 对话框 ---- */
+.dialog-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(20, 40, 34, .35); }
+.dialog { width: min(28rem, calc(100vw - 2rem)); padding: 1.8rem; border-radius: 1.6rem; background: #fff; box-shadow: 0 1rem 3rem rgba(0, 0, 0, .2); display: grid; gap: 1.5rem; font-size: 1.2rem; font-weight: 600; text-align: center; }
+.dialog-actions { display: flex; justify-content: center; gap: .8rem; }
+.dialog .btn-pill { height: 3rem; font-size: 1.1rem; }
+.dialog .btn-white { background: var(--mint-soft); box-shadow: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

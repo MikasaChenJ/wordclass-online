@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>词课堂</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbol-library" aria-hidden="true">
+    <symbol id="wordclass-mark" viewBox="0 0 32 32">
+      <path d="M6 8.5h4.5c2.5 0 4.2.9 5.5 2.9 1.3-2 3-2.9 5.5-2.9H26v12h-4.5c-2.5 0-4.2.9-5.5 2.9-1.3-2-3-2.9-5.5-2.9H6zM16 11.4v12M9.5 13h2.2m8.6 0h2.2m-2.2 3.5h2.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+    </symbol>
+  </svg>
+  <main id="main" class="shell">
+    <section id="login" class="login" hidden aria-labelledby="login-title">
+      <div class="login-study">
+        <div class="wordmark"><span class="brand-mark"><svg aria-hidden="true"><use href="#wordclass-mark" /></svg></span><span>词课堂</span></div>
+        <figure class="study-card">
+          <figcaption>单词识记</figcaption>
+          <p class="study-word" lang="en">recall</p>
+          <p class="study-meaning">回想；记起</p>
+          <p class="study-example" lang="en">Can you recall the word?</p>
+        </figure>
+      </div>
+      <div class="login-content">
+        <h1 id="login-title">登录词课堂</h1>
+        <p class="muted">使用管理员分配的账号登录。</p>
+        <form id="login-form">
+          <label class="field"><span>用户名</span><input name="username" autocomplete="username" required></label>
+          <label class="field"><span>密码</span><input name="password" type="password" autocomplete="current-password" required></label>
+          <p class="error" role="alert" hidden></p>
+          <button class="button primary" type="submit">登录</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="workspace" class="workspace" hidden aria-labelledby="tenant-name">
+      <aside class="workspace-rail" aria-label="工作台导航">
+        <div class="wordmark"><span class="brand-mark"><svg aria-hidden="true"><use href="#wordclass-mark" /></svg></span><span>词课堂</span></div>
+        <div class="workspace-identity">
+          <p id="tenant-name" class="tenant-name"></p>
+          <p id="workspace-role" class="muted"></p>
+        </div>
+        <nav id="navigation" class="navigation" aria-label="工作台"></nav>
+        <div id="account" class="account" hidden>
+          <span id="account-name"></span>
+          <button type="button" id="logout" class="button secondary">退出登录</button>
+        </div>
+      </aside>
+      <div class="workspace-main">
+        <div id="subscription-notice" class="subscription-notice" role="status" hidden></div>
+        <p id="notice" class="notice" role="status" hidden></p>
+        <section id="section" class="section" aria-labelledby="section-title"></section>
+      </div>
+    </section>
+
+    <p id="status" class="status muted" role="status">正在载入…</p>
+  </main>
+  <noscript><p class="status">请启用 JavaScript 后再使用词课堂。</p></noscript>
+</body>
+</html>

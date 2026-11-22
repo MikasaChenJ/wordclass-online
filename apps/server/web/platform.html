@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>词课堂平台管理</title>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/platform.css">
+  <script type="module" src="/platform.js"></script>
+</head>
+<body>
+  <svg class="symbol-library" aria-hidden="true">
+    <symbol id="wordclass-mark" viewBox="0 0 32 32">
+      <path d="M6 8.5h4.5c2.5 0 4.2.9 5.5 2.9 1.3-2 3-2.9 5.5-2.9H26v12h-4.5c-2.5 0-4.2.9-5.5 2.9-1.3-2-3-2.9-5.5-2.9H6zM16 11.4v12M9.5 13h2.2m8.6 0h2.2m-2.2 3.5h2.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+    </symbol>
+  </svg>
+
+  <main id="main">
+    <section id="login" class="login platform-login" hidden aria-labelledby="login-title">
+      <div class="login-study platform-login-brief">
+        <div class="wordmark"><span class="brand-mark"><svg aria-hidden="true"><use href="#wordclass-mark" /></svg></span><span>词课堂</span></div>
+        <div class="platform-brief-copy">
+          <p class="platform-kicker">平台管理</p>
+          <h2>开通和管理工作区</h2>
+          <p>使用独立的平台账号。这里不显示学生名单或课堂内容。</p>
+        </div>
+      </div>
+      <div class="login-content">
+        <h1 id="login-title">登录平台管理</h1>
+        <p class="muted">使用平台账号继续。</p>
+        <form id="login-form" novalidate>
+          <label class="field"><span>用户名</span><input name="username" autocomplete="username" minlength="3" maxlength="40" pattern="[a-z0-9_.-]+" required></label>
+          <label class="field"><span>密码</span><input name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+          <p class="error" role="alert" hidden></p>
+          <button class="button primary" type="submit">登录</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="portal" class="workspace platform-workspace" hidden aria-label="平台管理">
+      <aside class="workspace-rail" aria-label="平台管理导航">
+        <div class="wordmark"><span class="brand-mark"><svg aria-hidden="true"><use href="#wordclass-mark" /></svg></span><span>词课堂</span></div>
+        <div class="workspace-identity">
+          <p class="tenant-name">平台管理</p>
+          <p class="muted">独立于租户工作台</p>
+        </div>
+        <nav class="navigation" aria-label="平台管理">
+          <button type="button" id="nav-workspaces" class="nav-button" aria-controls="workspace-page" aria-current="page">工作区</button>
+          <button type="button" id="nav-system-wordbooks" class="nav-button" aria-controls="system-wordbook-page">系统词库</button>
+        </nav>
+        <div id="account" class="account">
+          <span id="account-name"></span>
+          <button type="button" id="logout" class="button secondary">退出登录</button>
+        </div>
+      </aside>
+
+      <div class="workspace-main platform-main">
+        <section id="workspace-page" aria-labelledby="page-title">
+        <p id="notice" class="notice" role="status" hidden></p>
+        <header class="section-heading platform-heading">
+          <div class="section-intro">
+            <h1 id="page-title">工作区</h1>
+            <p class="muted">创建租户入口、控制登录状态，并管理个人工作区订阅。</p>
+          </div>
+          <button type="button" id="new-workspace" class="button primary">创建工作区</button>
+        </header>
+
+        <div class="platform-layout">
+          <section class="panel workspace-register" aria-labelledby="workspace-list-title">
+            <div class="register-head">
+              <div>
+                <h2 id="workspace-list-title">工作区名册</h2>
+                <p id="workspace-count" class="hint" role="status"></p>
+              </div>
+              <button type="button" id="reload-workspaces" class="button secondary">刷新</button>
+            </div>
+            <div class="workspace-columns" aria-hidden="true">
+              <span>工作区</span><span>类型与订阅</span><span>登录状态</span><span>操作</span>
+            </div>
+            <div id="workspace-list" aria-live="polite" aria-busy="false"></div>
+          </section>
+
+          <section id="workspace-editor" class="panel editor platform-editor" hidden aria-labelledby="editor-title">
+            <div class="editor-heading">
+              <div>
+                <h2 id="editor-title">创建工作区</h2>
+                <p class="hint">同时创建第一位租户管理员。平台账号不会成为租户管理员。</p>
+              </div>
+              <button type="button" id="close-editor" class="button quiet" aria-label="关闭创建工作区表单">关闭</button>
+            </div>
+            <form id="workspace-form" novalidate>
+              <label class="field"><span>工作区名称</span><input name="name" maxlength="100" autocomplete="organization" required></label>
+              <label class="field"><span>工作区类型</span>
+                <select name="kind" required>
+                  <option value="company">企业工作区</option>
+                  <option value="solo">个人工作区</option>
+                </select>
+              </label>
+              <label id="student-limit-field" class="field" hidden><span>学生上限</span><input name="studentLimit" type="number" min="1" max="100000" step="1" value="10" inputmode="numeric" required disabled><span class="hint">默认 10。新建个人工作区未付费且只读，首次登记收款后开始订阅。</span></label>
+              <div class="editor-divider" role="presentation"></div>
+              <p class="editor-group-title">首位租户管理员</p>
+              <label class="field"><span>姓名</span><input name="ownerName" maxlength="100" autocomplete="name" required></label>
+              <label class="field"><span>用户名</span><input name="ownerUsername" minlength="3" maxlength="40" pattern="[a-z0-9_.-]+" autocomplete="off" autocapitalize="none" spellcheck="false" required><span class="hint">3–40 位，仅限小写字母、数字、下划线、句点和连字符。</span></label>
+              <label class="field"><span>初始密码</span><input name="ownerPassword" type="password" minlength="12" maxlength="256" autocomplete="new-password" required><span class="hint">12–256 个字符。创建后不会再次显示。</span></label>
+              <p class="error" role="alert" hidden></p>
+              <div class="form-actions">
+                <button type="button" id="cancel-workspace" class="button secondary">取消</button>
+                <button type="submit" class="button primary">创建工作区</button>
+              </div>
+            </form>
+          </section>
+        </div>
+        </section>
+
+        <section id="system-wordbook-page" aria-labelledby="system-wordbook-title" hidden>
+          <p id="system-wordbook-notice" class="notice" role="status" hidden></p>
+          <header class="section-heading platform-heading">
+            <div class="section-intro">
+              <h1 id="system-wordbook-title">系统词库</h1>
+              <p class="muted">发布后，现有和新建工作区都可使用。工作区成员不能修改系统词库。</p>
+            </div>
+            <button type="button" id="new-system-wordbook" class="button primary">导入系统词库</button>
+          </header>
+          <div id="system-wordbook-layout" class="platform-layout">
+            <section class="panel workspace-register" aria-labelledby="system-wordbook-list-title">
+              <div class="register-head">
+                <div>
+                  <h2 id="system-wordbook-list-title">已发布词库</h2>
+                  <p id="system-wordbook-count" class="hint" role="status"></p>
+                </div>
+                <button type="button" id="reload-system-wordbooks" class="button secondary">刷新</button>
+              </div>
+              <div id="system-wordbook-list" aria-busy="false"></div>
+            </section>
+            <section id="system-wordbook-editor" class="panel editor platform-editor wordbook-import-editor" aria-labelledby="system-wordbook-editor-title" hidden>
+              <h2 id="system-wordbook-editor-title"></h2>
+              <form id="system-wordbook-form">
+                <label class="field"><span>词库名称</span><input name="name" maxlength="100" autocomplete="off" required></label>
+                <label class="field"><span>分类（可选）</span><input name="category" list="system-wordbook-categories" maxlength="80" placeholder="例如：九年级上册" autocomplete="off"></label>
+                <datalist id="system-wordbook-categories"></datalist>
+                <div id="system-wordbook-file-panel" class="import-method-panel">
+                  <label class="field"><span>词库文件</span><input type="file" name="file" accept=".xlsx,.xls,.xlsm,.csv,.tsv,.txt,.json"></label>
+                  <p class="hint">支持 XLSX、XLS、XLSM、CSV、TSV、TXT、JSON。发布前请核对词条预览。</p>
+                  <p id="system-wordbook-file-status" class="hint import-status" role="status" hidden></p>
+                  <div class="import-preview" hidden></div>
+                </div>
+                <p id="system-wordbook-edit-hint" class="hint" hidden>名称和分类将同步到所有工作区，不影响学生开通记录和学习进度。</p>
+                <p id="system-wordbook-retry-hint" class="hint" hidden>还未收到发布确认。重试会提交原来的词库，不会重复发布。</p>
+                <p class="error" role="alert" hidden></p>
+                <div class="form-actions">
+                  <button type="button" id="cancel-system-wordbook" class="button secondary">取消</button>
+                  <button type="submit" id="save-system-wordbook" class="button primary">发布到所有工作区</button>
+                </div>
+              </form>
+            </section>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <p id="status" class="status muted" role="status">正在载入…</p>
+  </main>
+
+  <dialog id="confirm-dialog" class="panel platform-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-message" class="muted"></p>
+      <p id="confirm-hint" class="hint" hidden></p>
+      <label id="confirm-limit-field" class="field" hidden><span>学生上限</span><input name="studentLimit" type="number" min="1" max="100000" step="1" inputmode="numeric"></label>
+      <p class="error" role="alert" hidden></p>
+      <div class="form-actions">
+        <button type="button" id="confirm-cancel" class="button secondary">取消</button>
+        <button type="submit" id="confirm-submit" class="button primary">确认</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="payment-dialog" class="panel platform-dialog payment-dialog" aria-labelledby="payment-title" aria-describedby="payment-message">
+    <form id="payment-form" method="dialog" novalidate>
+      <div class="payment-dialog-heading">
+        <h2 id="payment-title">登记收款并续费</h2>
+        <p id="payment-message" class="muted"></p>
+      </div>
+      <p id="payment-suspension" class="payment-warning" hidden></p>
+
+      <section class="payment-record" aria-labelledby="payment-record-title">
+        <div>
+          <h3 id="payment-record-title">登记本次收款</h3>
+          <p class="hint">这里只记录已在线下收到的款项，不会从客户账户扣款，也不会自动试用。</p>
+        </div>
+        <div class="payment-fields">
+          <label class="field"><span>实收金额（元）</span><input name="amountYuan" type="text" inputmode="decimal" autocomplete="off" placeholder="例如 299.00" required></label>
+          <label class="field"><span>续费周期</span><select name="period" required><option value="month">一个月</option><option value="year">一年</option></select></label>
+        </div>
+        <p id="payment-retry-note" class="payment-retry-note" hidden></p>
+        <p class="error" role="alert" hidden></p>
+      </section>
+
+      <section class="payment-history-section" aria-labelledby="payment-history-title">
+        <div class="payment-history-heading">
+          <div>
+            <h3 id="payment-history-title">最近收款记录</h3>
+            <p class="hint">按登记时间倒序显示，最多 50 条。</p>
+          </div>
+        </div>
+        <div id="payment-history" class="payment-history" role="status" aria-live="polite" aria-busy="false"></div>
+      </section>
+
+      <div class="form-actions payment-actions">
+        <button type="button" id="payment-cancel" class="button secondary">取消</button>
+        <button type="submit" id="payment-submit" class="button primary">登记收款并续费</button>
+      </div>
+    </form>
+  </dialog>
+
+  <noscript><p class="status">请启用 JavaScript 后再使用平台管理。</p></noscript>
+</body>
+</html>
