@@ -20,7 +20,7 @@ const host = new URL(origin).host
 const migrations = fileURLToPath(new URL('../../../db/migrations', import.meta.url))
 const password = 'test-admin-only-45678'
 const emptyAgenda = { tasks: [], nextCursor: null, counts: { total: 0, pending: 0, completed: 0 } }
-const migrationOrder = ['001_workspace', '002_lessons', '003_word_notes', '004_academic_role', '005_reviews', '006_review_schedule_edits', '007_platform', '008_subscriptions', '009_builtin_wordbook', '010_wordbook_catalog', '011_staff_credentials', '012_review_feedback', '013_lesson_feedback', '014_student_profile', '015_private_wordbook_updates', '016_staff_lifecycle']
+const migrationOrder = ['001_workspace', '002_lessons', '003_word_notes', '004_academic_role', '005_reviews', '006_review_schedule_edits', '007_platform', '008_subscriptions', '009_builtin_wordbook', '010_wordbook_catalog', '011_staff_credentials', '012_review_feedback', '013_lesson_feedback', '014_student_profile', '015_private_wordbook_updates', '016_staff_lifecycle', '017_platform_workspace_admin']
 let cluster: Cluster | undefined
 let pool: pg.Pool
 let app: FastifyInstance
@@ -848,6 +848,42 @@ it('reserves the default catalog ID before the workbook is installed', async () 
     requestId: '00000000-0000-4000-8000-000000000009', name: '占用保留编号', words: [{ word: 'test', meaning: '测试' }],
   })
   expect(publication.statusCode, publication.body).toBe(409)
+})
+
+it('lets platform manage workspace admins and delete a workspace cleanly', async () => {
+  const { token: platform } = await openPlatformSession('workspace_admin_ops')
+  const created = await call('POST', '/api/platform/workspaces', platform, {
+    name: '待管理工作区', kind: 'company', ownerUsername: 'ops_owner_1', ownerName: '首任管理员', ownerPassword: password,
+  })
+  expect(created.statusCode, created.body).toBe(201)
+  const workspaceId: string = created.json().workspace.id
+  const adminsPath = `/api/platform/workspaces/${workspaceId}/admins`
+  const initialAdmins = (await call('GET', adminsPath, platform)).json().admins
+  expect(initialAdmins).toEqual([{ id: expect.any(String), username: 'ops_owner_1', name: '首任管理员' }])
+  const firstAdminId: string = initialAdmins[0].id
+  expect((await call('DELETE', `${adminsPath}/${firstAdminId}`, platform)).statusCode).toBe(409)
+  const secondPassword = 'second-admin-pass-2026'
+  const added = await call('POST', adminsPath, platform, { username: 'ops_owner_2', name: '二任管理员', password: secondPassword })
+  expect(added.statusCode, added.body).toBe(201)
+  const secondAdminId: string = added.json().admin.id
+  const secondSession = session(await call('POST', '/api/login', undefined, { username: 'ops_owner_2', password: secondPassword }))
+  const updatedPassword = 'updated-admin-pass-2026'
+  expect((await call('POST', `${adminsPath}/${secondAdminId}/password`, platform, { password: updatedPassword })).statusCode).toBe(204)
+  expect((await call('GET', '/api/me', secondSession)).statusCode).toBe(401)
+  const freshSession = session(await call('POST', '/api/login', undefined, { username: 'ops_owner_2', password: updatedPassword }))
+  const student = await call('POST', '/api/students', freshSession, { name: '二任名下学生' })
+  expect(student.statusCode, student.body).toBe(201)
+  expect((await call('DELETE', `${adminsPath}/${secondAdminId}`, platform)).statusCode).toBe(409)
+  expect((await call('PATCH', `/api/students/${student.json().student.id}/teacher`, freshSession, {
+    teacherId: firstAdminId, previousTeacherId: secondAdminId,
+  })).statusCode).toBe(200)
+  expect((await call('DELETE', `${adminsPath}/${secondAdminId}`, platform)).statusCode).toBe(204)
+  expect((await call('GET', '/api/me', freshSession)).statusCode).toBe(401)
+  const ownerSession = session(await call('POST', '/api/login', undefined, { username: 'ops_owner_1', password }))
+  expect((await call('DELETE', `/api/platform/workspaces/${workspaceId}`, platform)).statusCode).toBe(204)
+  expect((await call('GET', '/api/me', ownerSession)).statusCode).toBe(401)
+  expect((await call('DELETE', `/api/platform/workspaces/${workspaceId}`, platform)).statusCode).toBe(404)
+  expect((await call('GET', '/api/students', adminA)).statusCode).toBe(200)
 })
 
 it('upgrades a legacy built-in without changing IDs, and manages copies across workspaces', async () => {

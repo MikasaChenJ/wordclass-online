@@ -6,9 +6,9 @@ SELECT set_config('wc.service_password', :'service_password', false);
 
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'wordclass_service') THEN
-    EXECUTE format('CREATE ROLE wordclass_service LOGIN NOINHERIT PASSWORD %L', current_setting('wc.service_password'));
+    EXECUTE format('CREATE ROLE wordclass_service LOGIN NOINHERIT BYPASSRLS PASSWORD %L', current_setting('wc.service_password'));
   ELSE
-    EXECUTE format('ALTER ROLE wordclass_service LOGIN NOINHERIT PASSWORD %L', current_setting('wc.service_password'));
+    EXECUTE format('ALTER ROLE wordclass_service LOGIN NOINHERIT BYPASSRLS PASSWORD %L', current_setting('wc.service_password'));
   END IF;
 END $$;
 

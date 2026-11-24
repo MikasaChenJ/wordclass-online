@@ -23,8 +23,12 @@ const updateInput = z.union([
   z.object({ studentLimit: studentLimitField }).strict(),
 ])
 const idInput = z.object({ id: z.string().uuid() })
+const adminTargetInput = z.object({ id: z.string().uuid(), accountId: z.string().uuid() })
+const adminCreateInput = z.object({ username: usernameField, name: nameField, password: ownerPasswordField }).strict()
+const adminPasswordInput = z.object({ password: ownerPasswordField }).strict()
 const paymentInput = z.object({ requestId: z.string().uuid(), amountFen: z.number().int().min(1).max(100000000), period: z.enum(['month', 'year']) }).strict()
 type Operator = { id: string; name: string; username: string }
+type WorkspaceAdmin = { id: string; username: string; name: string }
 type WorkspaceRow = Subscription & { id: string; name: string; kind: 'company' | 'solo'; studentLimit: number | null; disabled_at: Date | null }
 const projection = `id, name, kind, student_limit AS "studentLimit", disabled_at, ${subscriptionColumns('tenants')}`
 const toWorkspace = ({ disabled_at, ...row }: WorkspaceRow) => ({ ...row, disabledAt: disabled_at?.getTime() ?? null })
@@ -181,6 +185,66 @@ export async function registerPlatformRoutes(
     }
     return { workspace: toWorkspace(await getWorkspace(db, id)) }
   }))
+  app.delete('/api/platform/workspaces/:id', async (request, reply) => {
+    await withPlatform(pool, async (db) => {
+      await requireOperator(db, request)
+      const { id } = idInput.parse(request.params)
+      const { rows: [result] } = await db.query<{ deleted: boolean }>('SELECT wc_delete_workspace($1) AS deleted', [id])
+      if (!result?.deleted) throw new HttpIssue(404, '找不到这个工作区')
+    })
+    return reply.code(204).send()
+  })
+
+  app.get('/api/platform/workspaces/:id/admins', async (request) => withPlatform(pool, async (db) => {
+    await requireOperator(db, request)
+    const { id } = idInput.parse(request.params)
+    await getWorkspace(db, id)
+    const { rows } = await db.query<WorkspaceAdmin>('SELECT id, username, name FROM wc_list_workspace_admins($1)', [id])
+    return { admins: rows }
+  }))
+  app.post('/api/platform/workspaces/:id/admins', async (request, reply) => {
+    const admin = await withPlatform(pool, async (db) => {
+      await requireOperator(db, request)
+      const { id } = idInput.parse(request.params)
+      const input = adminCreateInput.parse(request.body)
+      const passwordHash = await hash(input.password)
+      try {
+        const { rows: [created] } = await db.query<WorkspaceAdmin>(
+          'SELECT id, username, name FROM wc_add_workspace_admin($1, $2, $3, $4)', [id, input.username, input.name, passwordHash])
+        return created!
+      } catch (error) {
+        const failure = error as { code?: string; constraint?: string }
+        if (failure.code === 'WC001') throw new HttpIssue(404, '找不到这个工作区')
+        if (failure.code === '23505' && failure.constraint === 'accounts_username_key') throw new HttpIssue(409, '这个登录账号已被使用')
+        throw error
+      }
+    })
+    return reply.code(201).send({ admin })
+  })
+  app.post('/api/platform/workspaces/:id/admins/:accountId/password', async (request, reply) => {
+    await withPlatform(pool, async (db) => {
+      await requireOperator(db, request)
+      const { id, accountId } = adminTargetInput.parse(request.params)
+      const { password } = adminPasswordInput.parse(request.body)
+      const passwordHash = await hash(password)
+      const { rows: [result] } = await db.query<{ updated: boolean }>(
+        'SELECT wc_set_workspace_admin_password($1, $2, $3) AS updated', [id, accountId, passwordHash])
+      if (!result?.updated) throw new HttpIssue(404, '找不到这个工作区管理员')
+    })
+    return reply.code(204).send()
+  })
+  app.delete('/api/platform/workspaces/:id/admins/:accountId', async (request, reply) => {
+    await withPlatform(pool, async (db) => {
+      await requireOperator(db, request)
+      const { id, accountId } = adminTargetInput.parse(request.params)
+      const { rows: [result] } = await db.query<{ status: string }>(
+        'SELECT wc_delete_workspace_admin($1, $2) AS status', [id, accountId])
+      if (result?.status === 'not_found') throw new HttpIssue(404, '找不到这个工作区管理员')
+      if (result?.status === 'last_admin') throw new HttpIssue(409, '每个工作区至少需要保留一位管理员')
+      if (result?.status === 'has_students') throw new HttpIssue(409, '该管理员名下还有负责的学生，请先在工作区内移交学生后再删除')
+    })
+    return reply.code(204).send()
+  })
 
   app.get('/api/platform/workspaces/:id/payments', async (request) => withPlatform(pool, async (db) => {
     await requireOperator(db, request)

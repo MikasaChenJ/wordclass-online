@@ -555,3 +555,19 @@
     width: 100%;
   }
 }
+
+.admin-password-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: .65rem;
+}
+
+.admin-password-form input {
+  flex: 1 1 13rem;
+  min-height: 2.35rem;
+  padding: .38rem .7rem;
+  border: 1px solid #b6cbbf;
+  border-radius: .58rem;
+  background: var(--surface);
+}

@@ -58,7 +58,7 @@ export async function createApp(pool: Pool, origin: string, options: AppOptions 
     || (process.env.WC_YOUDAO_DICTVOICE !== '0' && !['production', 'test'].includes(process.env.NODE_ENV ?? ''))
   const dictvoice = !cdnVoice && useDictvoice ? createDictvoice() : null
   const voice = cdnVoice ?? dictvoice?.audio ?? null
-  const app = Fastify({ bodyLimit: maxRequestBytes })
+  const app = Fastify({ bodyLimit: maxRequestBytes, logger: production ? { level: 'error' } : false })
   const auth = await createAuth(pool)
   const loginLimiter = createLoginLimiter()
   const host = new URL(origin).host

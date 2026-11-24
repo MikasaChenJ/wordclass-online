@@ -208,6 +208,44 @@
     </form>
   </dialog>
 
+  <dialog id="admins-dialog" class="panel platform-dialog payment-dialog" aria-labelledby="admins-title" aria-describedby="admins-message">
+    <div class="payment-dialog-heading">
+      <h2 id="admins-title">工作区管理员</h2>
+      <p id="admins-message" class="muted"></p>
+    </div>
+    <p id="admins-notice" class="notice" role="status" hidden></p>
+    <p id="admins-error" class="error" role="alert" hidden></p>
+
+    <section class="payment-history-section" aria-labelledby="admins-list-title">
+      <div class="payment-history-heading">
+        <div>
+          <h3 id="admins-list-title">当前管理员</h3>
+          <p class="hint">修改密码会立即撤销该管理员的旧登录状态；每个工作区至少保留一位管理员。</p>
+        </div>
+      </div>
+      <div id="admins-list" class="payment-history" role="status" aria-live="polite"></div>
+    </section>
+
+    <form id="admins-create-form" class="payment-record" novalidate>
+      <div>
+        <h3>新增管理员</h3>
+        <p class="hint">为该工作区添加一位新的租户管理员账号。</p>
+      </div>
+      <div class="payment-fields">
+        <label class="field"><span>姓名</span><input name="name" maxlength="100" autocomplete="off" required></label>
+        <label class="field"><span>用户名</span><input name="username" minlength="3" maxlength="40" pattern="[a-z0-9_.-]+" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+      </div>
+      <label class="field"><span>初始密码（至少 12 位）</span><input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></label>
+      <div class="form-actions">
+        <button type="submit" id="admins-create-submit" class="button primary">新增管理员</button>
+      </div>
+    </form>
+
+    <div class="form-actions payment-actions">
+      <button type="button" id="admins-close" class="button secondary">关闭</button>
+    </div>
+  </dialog>
+
   <noscript><p class="status">请启用 JavaScript 后再使用平台管理。</p></noscript>
 </body>
 </html>

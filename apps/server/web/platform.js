@@ -24,6 +24,12 @@ const paymentPeriod = paymentForm.elements.period
 const paymentHistory = $('#payment-history')
 const paymentSubmit = $('#payment-submit')
 const paymentCancel = $('#payment-cancel')
+const adminsDialog = $('#admins-dialog')
+const adminsList = $('#admins-list')
+const adminsNotice = $('#admins-notice')
+const adminsError = $('#admins-error')
+const adminsCreateForm = $('#admins-create-form')
+const adminsClose = $('#admins-close')
 const catalogPath = '/api/platform/wordbooks'
 const catalogList = $('#system-wordbook-list')
 const catalogNotice = $('#system-wordbook-notice')
@@ -56,6 +62,10 @@ let paymentFocusAfterClose = null
 let paymentRequestBody = null
 let paymentSaving = false
 let paymentHistoryVersion = 0
+let adminsWorkspace = null
+let adminsOpener = null
+let adminsItems = []
+let adminsEditingPasswordId = null
 const pendingPayments = new Map()
 const pendingPublications = new Map()
 let systemWordbooks = []
@@ -292,10 +302,14 @@ function renderWorkspaces() {
       limitButton.dataset.action = 'limit'
       actions.append(paymentButton, limitButton)
     }
+    const adminsButton = workspaceButton('管理员', workspace, (opener) => openAdminsDialog(workspace, opener))
+    adminsButton.dataset.action = 'admins'
     const enabled = workspace.disabledAt !== null
     const toggle = workspaceButton(enabled ? '重新启用' : '停用', workspace, (opener) => openEnabledDialog(workspace, opener), enabled ? 'primary' : 'secondary danger-quiet')
     toggle.dataset.action = 'enabled'
-    actions.append(toggle)
+    const removeButton = workspaceButton('删除', workspace, (opener) => openDeleteWorkspaceDialog(workspace, opener), 'secondary danger-quiet')
+    removeButton.dataset.action = 'delete'
+    actions.append(adminsButton, toggle, removeButton)
     row.append(identity, kind, state, actions)
     return row
   })
@@ -635,6 +649,129 @@ function openEnabledDialog(workspace, opener) {
   }
 }
 
+function openDeleteWorkspaceDialog(workspace, opener) {
+  prepareDialog({
+    title: '删除工作区',
+    message: `确认永久删除工作区“${workspace.name}”？`,
+    hint: '将彻底清除该工作区的全部账号、学生、自建词库、课堂记录、复习任务与收款记录，且不可恢复。',
+    submitText: '确认永久删除',
+    tone: 'danger',
+    opener,
+  })
+  confirmOperation = async () => {
+    await request(`/api/platform/workspaces/${encodeURIComponent(workspace.id)}`, 'DELETE')
+    return { deletedId: workspace.id, message: `已永久删除工作区“${workspace.name}”。` }
+  }
+}
+
+function renderWorkspaceAdmins() {
+  if (!adminsItems.length) {
+    adminsList.replaceChildren(node('p', 'payment-history-empty', '该工作区暂无管理员。'))
+    return
+  }
+  const list = node('ol', 'payment-list')
+  for (const admin of adminsItems) {
+    const item = node('li', 'payment-entry admin-entry')
+    const head = node('div', 'payment-entry-summary')
+    const info = node('div')
+    info.append(node('strong', '', admin.name), node('p', 'payment-entry-details', admin.username))
+    const actions = node('div', 'record-actions')
+    const passBtn = button(adminsEditingPasswordId === admin.id ? '取消改密' : '修改密码', () => {
+      adminsEditingPasswordId = adminsEditingPasswordId === admin.id ? null : admin.id
+      displayMessage(adminsError, '')
+      renderWorkspaceAdmins()
+    })
+    const deleteBtn = button('删除', async () => {
+      if (!window.confirm(`确认删除管理员「${admin.name}（${admin.username}）」？`)) return
+      const activeUser = user
+      const workspace = adminsWorkspace
+      deleteBtn.disabled = true
+      displayMessage(adminsError, '')
+      displayMessage(adminsNotice, '')
+      try {
+        await request(`/api/platform/workspaces/${encodeURIComponent(workspace.id)}/admins/${encodeURIComponent(admin.id)}`, 'DELETE')
+        if (user !== activeUser || adminsWorkspace?.id !== workspace.id) return
+        adminsItems = adminsItems.filter((entry) => entry.id !== admin.id)
+        if (adminsEditingPasswordId === admin.id) adminsEditingPasswordId = null
+        renderWorkspaceAdmins()
+        displayMessage(adminsNotice, `已删除管理员 ${admin.name}（${admin.username}）。`)
+      } catch (error) {
+        if (user === activeUser) report(error, adminsError)
+      } finally {
+        deleteBtn.disabled = false
+      }
+    }, 'secondary danger-quiet')
+    if (adminsItems.length <= 1) deleteBtn.disabled = true
+    actions.append(passBtn, deleteBtn)
+    head.append(info, actions)
+    item.append(head)
+
+    if (adminsEditingPasswordId === admin.id) {
+      const form = node('form', 'admin-password-form')
+      const input = document.createElement('input')
+      input.type = 'password'
+      input.name = 'password'
+      input.minLength = 12
+      input.maxLength = 256
+      input.required = true
+      input.autocomplete = 'new-password'
+      input.placeholder = '输入新密码（至少 12 位）'
+      const saveBtn = button('保存新密码', null, 'primary')
+      saveBtn.type = 'submit'
+      form.append(input, saveBtn)
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault()
+        const nextPassword = input.value
+        if (nextPassword.length < 12 || nextPassword.length > 256) {
+          displayMessage(adminsError, '新密码需要 12–256 个字符。', true)
+          return
+        }
+        const activeUser = user
+        const workspace = adminsWorkspace
+        saveBtn.disabled = true
+        displayMessage(adminsError, '')
+        displayMessage(adminsNotice, '')
+        try {
+          await request(`/api/platform/workspaces/${encodeURIComponent(workspace.id)}/admins/${encodeURIComponent(admin.id)}/password`, 'POST', { password: nextPassword })
+          if (user !== activeUser || adminsWorkspace?.id !== workspace.id) return
+          adminsEditingPasswordId = null
+          renderWorkspaceAdmins()
+          displayMessage(adminsNotice, `已更新管理员 ${admin.name}（${admin.username}）的登录密码，旧会话已失效。`)
+        } catch (error) {
+          if (user === activeUser) report(error, adminsError)
+        } finally {
+          saveBtn.disabled = false
+        }
+      })
+      item.append(form)
+    }
+    list.append(item)
+  }
+  adminsList.replaceChildren(list)
+}
+
+async function openAdminsDialog(workspace, opener) {
+  adminsWorkspace = workspace
+  adminsOpener = opener
+  adminsItems = []
+  adminsEditingPasswordId = null
+  $('#admins-message').textContent = `工作区：${workspace.name}`
+  displayMessage(adminsNotice, '')
+  displayMessage(adminsError, '')
+  adminsCreateForm.reset()
+  adminsList.replaceChildren(node('p', 'payment-history-empty', '正在读取管理员…'))
+  adminsDialog.showModal()
+  const activeUser = user
+  try {
+    const response = await request(`/api/platform/workspaces/${encodeURIComponent(workspace.id)}/admins`)
+    if (user !== activeUser || adminsWorkspace?.id !== workspace.id) return
+    adminsItems = response.admins
+    renderWorkspaceAdmins()
+  } catch (error) {
+    if (user === activeUser) report(error, adminsError)
+  }
+}
+
 function openLimitDialog(workspace, opener) {
   prepareDialog({
     title: '调整学生上限',
@@ -862,9 +999,15 @@ dialogForm.addEventListener('submit', async (event) => {
   try {
     const result = await confirmOperation()
     if (user !== activeUser) return
-    replaceWorkspace(result.workspace)
-    renderWorkspaces()
-    focusAfterDialog = { id: result.workspace.id, action: result.action }
+    if (result.deletedId) {
+      workspaces = workspaces.filter((item) => item.id !== result.deletedId)
+      renderWorkspaces()
+      focusAfterDialog = null
+    } else {
+      replaceWorkspace(result.workspace)
+      renderWorkspaces()
+      focusAfterDialog = { id: result.workspace.id, action: result.action }
+    }
     displayMessage(notice, result.message)
     dialog.close()
   } catch (error) {
@@ -950,6 +1093,45 @@ paymentForm.addEventListener('submit', async (event) => {
     if (paymentDialog.open && paymentWorkspace?.id === workspace.id) {
       setPaymentFormState(false, true)
     }
+  }
+})
+
+adminsClose.addEventListener('click', () => adminsDialog.close())
+
+adminsDialog.addEventListener('close', () => {
+  if (adminsOpener?.isConnected) adminsOpener.focus()
+  adminsWorkspace = null
+  adminsOpener = null
+  adminsItems = []
+  adminsEditingPasswordId = null
+  adminsCreateForm.reset()
+})
+
+adminsCreateForm.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  if (!adminsWorkspace || $('#admins-create-submit').disabled) return
+  displayMessage(adminsError, '')
+  displayMessage(adminsNotice, '')
+  const name = adminsCreateForm.elements.name.value.trim()
+  const username = adminsCreateForm.elements.username.value.trim().toLowerCase()
+  const password = adminsCreateForm.elements.password.value
+  if (!name) { displayMessage(adminsError, '请填写管理员姓名。', true); return }
+  if (!USERNAME_RE.test(username)) { displayMessage(adminsError, '用户名需为 3–40 位小写字母、数字、下划线、句点或连字符。', true); return }
+  if (password.length < 12 || password.length > 256) { displayMessage(adminsError, '初始密码需要 12–256 个字符。', true); return }
+  const activeUser = user
+  const workspace = adminsWorkspace
+  setFormBusy(adminsCreateForm, true)
+  try {
+    const response = await request(`/api/platform/workspaces/${encodeURIComponent(workspace.id)}/admins`, 'POST', { name, username, password })
+    if (user !== activeUser || adminsWorkspace?.id !== workspace.id) return
+    adminsItems.push(response.admin)
+    adminsCreateForm.reset()
+    renderWorkspaceAdmins()
+    displayMessage(adminsNotice, `已新增管理员 ${response.admin.name}（${response.admin.username}）。`)
+  } catch (error) {
+    if (user === activeUser) report(error, adminsError)
+  } finally {
+    setFormBusy(adminsCreateForm, false)
   }
 })
 
