@@ -20,7 +20,7 @@ const host = new URL(origin).host
 const migrations = fileURLToPath(new URL('../../../db/migrations', import.meta.url))
 const password = 'test-admin-only-45678'
 const emptyAgenda = { tasks: [], nextCursor: null, counts: { total: 0, pending: 0, completed: 0 } }
-const migrationOrder = ['001_workspace', '002_lessons', '003_word_notes', '004_academic_role', '005_reviews', '006_review_schedule_edits', '007_platform', '008_subscriptions', '009_builtin_wordbook', '010_wordbook_catalog', '011_staff_credentials']
+const migrationOrder = ['001_workspace', '002_lessons', '003_word_notes', '004_academic_role', '005_reviews', '006_review_schedule_edits', '007_platform', '008_subscriptions', '009_builtin_wordbook', '010_wordbook_catalog', '011_staff_credentials', '012_review_feedback', '013_lesson_feedback', '014_student_profile', '015_private_wordbook_updates', '016_staff_lifecycle']
 let cluster: Cluster | undefined
 let pool: pg.Pool
 let app: FastifyInstance
@@ -79,7 +79,7 @@ describe('local workspace', () => {
     expect((await call('POST', '/api/logout', adminA, undefined, { origin: 'http://example.invalid' })).statusCode).toBe(403)
     expect((await call('GET', '/api/me', adminA, undefined, { host: 'other.invalid' })).statusCode).toBe(403)
     expect((await call('GET', '/api/me', adminA)).json().user).toEqual({
-      id: a.accountId, tenantName: '机构甲', username: 'admin_a', name: '管理员甲', role: 'admin', subscription: 'internal', validThrough: null,
+      id: a.accountId, tenantName: '机构甲', username: 'admin_a', name: '管理员甲', role: 'admin', mustChangePassword: false, subscription: 'internal', validThrough: null,
     })
   })
 
@@ -96,9 +96,12 @@ describe('local workspace', () => {
     const created = await call('POST', '/api/staff', adminA, { username: 'teacher_a', name: '老师甲', role: 'teacher' })
     expect(created.statusCode, created.body).toBe(201)
     expect(created.json().member).toMatchObject({ username: 'teacher_a', role: 'teacher' })
+    const tempPassword: string = created.json().temporaryPassword
+    expect(tempPassword).toMatch(/^[A-Za-z0-9_-]{24}$/)
+    expect((await call('POST', '/api/login', undefined, { username: 'teacher_a', password: '123456' })).statusCode).toBe(401)
     expect((await call('POST', '/api/staff', adminA, { username: 'TEACHER_A', name: '重名', role: 'teacher' })).statusCode).toBe(409)
     expect((await call('GET', '/api/staff', adminB)).json().staff).toHaveLength(1)
-    const teacher = session(await call('POST', '/api/login', undefined, { username: 'teacher_a', password: '123456' }))
+    const teacher = session(await call('POST', '/api/login', undefined, { username: 'teacher_a', password: tempPassword }))
     expect((await call('GET', '/api/staff', teacher)).statusCode).toBe(403)
     expect((await call('GET', '/api/teachers', teacher)).statusCode).toBe(403)
     expect((await call('POST', '/api/wordbooks', teacher, { name: '禁止导入', words: [] })).statusCode).toBe(403)
@@ -108,7 +111,7 @@ describe('local workspace', () => {
     const created = await call('POST', '/api/staff', adminA, { username: 'teacher_work', name: '负责老师', role: 'teacher' })
     expect(created.statusCode, created.body).toBe(201)
     const teacherId: string = created.json().member.id
-    const teacher = session(await call('POST', '/api/login', undefined, { username: 'teacher_work', password: '123456' }))
+    const teacher = session(await call('POST', '/api/login', undefined, { username: 'teacher_work', password: created.json().temporaryPassword }))
     const words = [{ word: 'turn', meaning: '转动' }]
     const localBook = await call('POST', '/api/wordbooks', adminA, { name: '词库甲', words })
     const foreignBook = await call('POST', '/api/wordbooks', adminB, { name: '词库乙', words })
@@ -134,7 +137,7 @@ describe('local workspace', () => {
     expect(edited.statusCode, edited.body).toBe(200)
     expect(edited.json().student).toMatchObject({ note: '练发音', wordbookIds: [bookId] })
 
-    const data = await withActor(pool, { tenantId: a.tenantId, tenantEpoch: 0, credentialEpoch: 0, id: teacherId, role: 'teacher', username: '', name: '', tenantName: '', subscription: 'internal', validThrough: null }, 'read', async (db) => ({
+    const data = await withActor(pool, { tenantId: a.tenantId, tenantEpoch: 0, credentialEpoch: 0, id: teacherId, role: 'teacher', username: '', name: '', tenantName: '', mustChangePassword: false, subscription: 'internal', validThrough: null }, 'read', async (db) => ({
       students: (await db.query('SELECT id FROM students')).rows,
       books: (await db.query('SELECT id FROM wordbooks')).rows,
       access: (await db.query('SELECT student_id FROM student_wordbooks')).rows,
@@ -198,8 +201,8 @@ async function exercisePlatform() {
   expect(first.json().payment).toMatchObject({ id: payment.requestId, amountFen: 9900, period: 'month', recordedAt: expect.any(Number) })
   expect((await call('GET', payments, platform)).json()).toEqual({ payments: [first.json().payment] })
   expect((await call('POST', payments, platform, { ...payment, amountFen: 9800 })).statusCode).toBe(409)
-  await call('POST', '/api/staff', solo, { username: 'solo_cap_teacher', name: '额度教师', role: 'teacher' })
-  const teacher = session(await call('POST', '/api/login', undefined, { username: 'solo_cap_teacher', password: '123456' }))
+  const soloTeacher = await call('POST', '/api/staff', solo, { username: 'solo_cap_teacher', name: '额度教师', role: 'teacher' })
+  const teacher = session(await call('POST', '/api/login', undefined, { username: 'solo_cap_teacher', password: soloTeacher.json().temporaryPassword }))
   expect((await call('PATCH', target, platform, { studentLimit: 2 })).statusCode).toBe(200)
   expect((await call('POST', '/api/students', solo, { name: '不在老师名下的学生' })).statusCode).toBe(201)
   const additions = await Promise.all([
@@ -237,9 +240,15 @@ it('preserves imported phonetics, parts of speech and units when teaching with a
   const wordbookId = saved.json().wordbook.id
   const student = await call('POST', '/api/students', adminA, { name: '词库测试', wordbookIds: [wordbookId] })
   expect(student.statusCode, student.body).toBe(201)
-  const started = await call('POST', '/api/lessons', adminA, { studentId: student.json().student.id, wordbookId, durationMinutes: 30 })
+  const scope = { studentId: student.json().student.id, wordbookId, durationMinutes: 30 }
+  expect((await call('POST', '/api/lessons', adminA, { ...scope, units: ['Unit 9'] })).statusCode).toBe(400)
+  const started = await call('POST', '/api/lessons', adminA, { ...scope, units: ['Unit 2'] })
   expect(started.statusCode, started.body).toBe(200)
-  expect(started.json().lesson.state.pretestWords).toEqual([{ ...word, id: expect.any(String) }, { ...otherSense, id: expect.any(String) }])
+  expect(started.json().lesson.state.pretestWords).toEqual([{ ...otherSense, id: expect.any(String) }])
+  expect((await call('POST', '/api/lessons', adminA, { ...scope, units: ['Unit 1'] })).json()).toEqual(started.json())
+  expect((await call('GET', `/api/students/${scope.studentId}/progress`, adminA)).json().books).toMatchObject([
+    { id: wordbookId, units: ['Unit 1', 'Unit 2'], draft: true, draftUnits: ['Unit 2'] },
+  ])
   expect((await call('GET', '/api/wordbooks', adminB)).json().wordbooks.map((book: { id: string }) => book.id)).not.toContain(wordbookId)
 })
 
@@ -257,7 +266,7 @@ async function teachingFixture(token = adminA) {
 it('lets coordinators manage same-tenant student assignments without account or classroom access', async () => {
   const staff = await call('POST', '/api/staff', adminA, { username: 'academic_a', name: '教务甲', role: 'academic' })
   expect(staff.statusCode, staff.body).toBe(201)
-  const academic = session(await call('POST', '/api/login', undefined, { username: 'academic_a', password: '123456' }))
+  const academic = session(await call('POST', '/api/login', undefined, { username: 'academic_a', password: staff.json().temporaryPassword }))
   const academicId: string = staff.json().member.id
   expect((await call('GET', '/api/me', academic)).json().user.role).toBe('academic')
   expect((await call('GET', '/api/staff', adminA)).json().staff).toContainEqual(staff.json().member)
@@ -289,8 +298,11 @@ it('lets coordinators manage same-tenant student assignments without account or 
   const instructor = await call('POST', '/api/staff', adminA, { username: 'academic_test_teacher', name: '教学负责老师', role: 'teacher' })
   expect(instructor.statusCode, instructor.body).toBe(201)
   const teacherId: string = instructor.json().member.id
-  const nextTeacher = session(await call('POST', '/api/login', undefined, { username: 'academic_test_teacher', password: '123456' }))
+  const nextTeacher = session(await call('POST', '/api/login', undefined, { username: 'academic_test_teacher', password: instructor.json().temporaryPassword }))
+  const profile = { grade: '九年级', substituteTeacher: '陈老师' }
+  expect((await call('PATCH', studentPath, academic, { ...state, ...profile })).json().student).toMatchObject(profile)
   const { student: studentBefore } = (await call('PATCH', studentPath, academic, { ...state, note: '交接时要保留的备注' })).json()
+  expect(studentBefore).toMatchObject(profile)
   const assignment = { teacherId, previousTeacherId: a.accountId }
   expect((await call('PATCH', studentPath, academic, { ...state, teacherId })).statusCode).toBe(400)
   expect((await call('PATCH', handoff, nextTeacher, assignment)).statusCode).toBe(403)
@@ -316,7 +328,7 @@ it('lets coordinators manage same-tenant student assignments without account or 
   expect((await call('PATCH', `/api/lessons/${lessonId}`, academic, { revision: 0, requestId: randomUUID(), action: { type: 'next' } })).statusCode).toBe(403)
   expect((await call('POST', `/api/lessons/${lessonId}/finish`, academic, { revision: 0 })).statusCode).toBe(403)
   expect((await call('PUT', `/api/lessons/${lessonId}/notes/${'a'.repeat(64)}`, academic, { text: '禁止写入' })).statusCode).toBe(403)
-  await withActor(pool, { tenantId: a.tenantId, tenantEpoch: 0, credentialEpoch: 0, id: academicId, role: 'academic', username: '', name: '', tenantName: '', subscription: 'internal', validThrough: null }, 'read', async (db) => {
+  await withActor(pool, { tenantId: a.tenantId, tenantEpoch: 0, credentialEpoch: 0, id: academicId, role: 'academic', username: '', name: '', tenantName: '', mustChangePassword: false, subscription: 'internal', validThrough: null }, 'read', async (db) => {
     expect((await db.query('SELECT id FROM lessons WHERE id = $1', [lessonId])).rows).toEqual([])
   })
   await expect(migrateDown(pool, migrations, migrationOrder.length - 3)).rejects.toThrow(/academic accounts/)
@@ -358,20 +370,38 @@ it('resumes the same draft, rejects stale edits, and derives progress exactly on
     revision = changed.json().lesson.revision
   }
   expect((await call('GET', path, adminA)).json().lesson).toMatchObject({ finishedAt: null, state: { stage: 'done' } })
-  const reviewPlan = { count: 5, dueOn: '2040-02-28', dueTime: '16:30' }
+  const reviewPlan = { count: 7, dueOn: '2040-02-28', dueTime: '16:30' }
   const finishPath = `${path}/finish`
+  for (const count of [0, 1.5, 11]) {
+    expect((await call('POST', finishPath, adminA, { revision, reviewPlan: { ...reviewPlan, count } })).statusCode).toBe(400)
+  }
   expect((await call('POST', finishPath, adminA, { revision, reviewPlan: { ...reviewPlan, dueTime: '24:00' } })).statusCode).toBe(400)
   expect((await call('POST', finishPath, adminA, { revision: revision - 1, reviewPlan })).statusCode).toBe(409)
   expect((await call('GET', path, adminA)).json().lesson.finishedAt).toBeNull()
   expect((await call('GET', `${path}/reviews`, adminA)).statusCode).toBe(409)
+  expect((await call('GET', `${path}/feedback`, adminA)).statusCode).toBe(409)
   const [finished, retried] = await Promise.all([call('POST', finishPath, adminA, { revision, reviewPlan }), call('POST', finishPath, adminA, { revision, reviewPlan })])
   expect(finished.statusCode, finished.body).toBe(200)
   expect(finished.json().lesson.finishedAt).toEqual(expect.any(Number))
   expect(retried.json()).toEqual(finished.json())
+  const feedback = `${path}/feedback`
+  expect((await call('GET', feedback, adminA)).json()).toMatchObject({
+    pretestKnown: 1, studied: 1, mastered: 0, unmastered: 1, comment: '',
+    bookProgress: { total: 3, passed: 1, unmastered: 1, untouched: 1 },
+  })
+  expect((await call('PUT', feedback, adminA, { comment: '  继续巩固。  ' })).json()).toEqual({ comment: '继续巩固。' })
+  expect((await call('POST', `${feedback}/export`, adminA)).json()).toMatchObject({ comment: '继续巩固。' })
+  expect((await call('GET', feedback, adminB)).statusCode).toBe(404)
+  const progress = `/api/students/${input.studentId}/progress`
+  expect((await call('GET', progress, adminA)).json()).toMatchObject({ books: [{
+    id: input.wordbookId, name: initial.wordbookName, total: 3, passed: 1, unmastered: 1, untouched: 1,
+  }] })
+  expect((await call('GET', progress, adminB)).statusCode).toBe(404)
   expect((await call('POST', finishPath, adminA, { revision, reviewPlan: { ...reviewPlan, count: 10 } })).statusCode).toBe(409)
   const planned = await call('GET', `${path}/reviews`, adminA)
   expect(planned.json().reviews.map(({ dueOn, dueTime }: { dueOn: string; dueTime: string | null }) => [dueOn, dueTime])).toEqual([
     ['2040-02-28', '16:30'], ['2040-02-29', null], ['2040-03-01', null], ['2040-03-03', null], ['2040-03-05', null],
+    ['2040-03-08', null], ['2040-03-12', null],
   ])
   expect((await call('PATCH', path, adminA, { revision: revision + 1, requestId: randomUUID(), action: { type: 'undo' } })).statusCode).toBe(409)
   const next = await call('POST', '/api/lessons', adminA, input)
@@ -398,6 +428,18 @@ it('resumes the same draft, rejects stale edits, and derives progress exactly on
   expect((await call('PUT', notePath, adminA, { text: ' '.repeat(2001) })).statusCode).toBe(400)
   expect((await call('PUT', notePath, adminA, { text: ' ' })).json()).toEqual({ text: '' })
   expect((await call('GET', `${nextPath}/notes`, adminA)).json()).toEqual({ notes: {} })
+  const replace = `/api/wordbooks/${input.wordbookId}/words`
+  const replacement = { words: [
+    { word: 'KNOWN', meaning: '认识的', unit: 'Unit 2' },
+    { word: 'apple', meaning: '苹果', phonetic: '/ˈæpəl/' },
+    { word: 'new', meaning: '新的' },
+  ] }
+  expect((await call('PUT', replace, adminB, replacement)).statusCode).toBe(404)
+  expect((await call('PUT', replace, adminA, { words: [] })).statusCode).toBe(400)
+  expect((await call('PUT', replace, adminA, replacement)).json().wordbook).toMatchObject({ id: input.wordbookId, wordCount: 3 })
+  expect((await call('GET', progress, adminA)).json().books).toMatchObject([{ total: 3, passed: 1, unmastered: 1, untouched: 1, units: ['', 'Unit 2'] }])
+  expect((await call('GET', nextPath, adminA)).json()).toEqual(next.json())
+  expect((await call('GET', `${path}/export`, adminA)).json().words).toEqual([initial.state.pretestWords[1]])
 })
 
 it('plans reviews once, limits practice to studied words, and puts forgotten words back into pretest', async () => {
@@ -440,7 +482,7 @@ it('plans reviews once, limits practice to studied words, and puts forgotten wor
   const today = await call('GET', `${agenda}today`, adminA)
   expect(today.statusCode, today.body).toBe(200)
   expect(today.json()).toEqual({ tasks: [{ id: tasks[2].id, revision: 0, ordinal: 3, dueOn: '2028-03-01', dueTime: null,
-    studentName: '课堂测试', wordbookName: opened.json().lesson.wordbookName, startedAt: state.startedAt, doneAt: null }],
+    studentId: input.studentId, studentName: '课堂测试', wordbookName: opened.json().lesson.wordbookName, startedAt: state.startedAt, doneAt: null }],
     nextCursor: null, counts: { total: 1, pending: 1, completed: 0 } })
   expect((await call('GET', `${agenda}overdue`, adminA)).json().tasks.map(({ id }: { id: string }) => id)).toEqual([tasks[0].id, tasks[1].id])
   expect((await call('GET', `${agenda}overdue`, adminB)).json()).toEqual(emptyAgenda)
@@ -450,13 +492,39 @@ it('plans reviews once, limits practice to studied words, and puts forgotten wor
   const practice = `/api/reviews/${tasks[0].id}`
   expect((await call('GET', practice, adminB)).statusCode).toBe(404)
   expect((await call('GET', practice, adminA)).json().words).toEqual([state.pretestWords[1]])
-  const result = { mode: 'word-to-meaning', forgotIds: [appleId] }
+  const result = { mode: 'word-to-meaning', forgotIds: [appleId], pronunciationIds: [appleId] }
   expect((await call('POST', `${practice}/finish`, adminA, { ...result, forgotIds: [state.pretestWords[0].id] })).statusCode).toBe(400)
+  expect((await call('POST', `${practice}/finish`, adminA, { ...result, pronunciationIds: [state.pretestWords[0].id] })).statusCode).toBe(400)
   const [complete, retry] = await Promise.all([call('POST', `${practice}/finish`, adminA, result), call('POST', `${practice}/finish`, adminA, result)])
   expect(complete.statusCode, complete.body).toBe(200)
   expect(complete.json().review).toMatchObject({ doneAt: expect.any(Number), forgotCount: 1 })
   expect(retry.json()).toEqual(complete.json())
+  const completedPractice = await call('GET', practice, adminA)
+  expect(completedPractice.statusCode, completedPractice.body).toBe(200)
+  expect(completedPractice.json()).toMatchObject({ words: [state.pretestWords[1]], result })
   expect((await call('POST', `${practice}/finish`, adminA, { ...result, forgotIds: [] })).statusCode).toBe(409)
+  expect((await call('POST', `${practice}/finish`, adminA, { ...result, pronunciationIds: [] })).statusCode).toBe(409)
+  const feedbackPath = `/api/students/${input.studentId}/review-feedback`
+  // 16:00 UTC is midnight the next day in Beijing, and the review was scheduled for a different day.
+  await pool.query("UPDATE review_tasks SET done_at = '2028-02-26T16:00:00Z' WHERE id = $1", [tasks[0].id])
+  const feedbackDays = '?from=2028-02-27&to=2028-02-27'
+  const feedback = await call('GET', feedbackPath + feedbackDays, adminA)
+  expect(feedback.statusCode, feedback.body).toBe(200)
+  const word = { word: state.pretestWords[1].word, meaning: state.pretestWords[1].meaning }
+  expect(feedback.json()).toMatchObject({ comment: '', records: [{
+    id: tasks[0].id, completedOn: '2028-02-27', total: 1, mode: result.mode, forgotten: [word], pronunciation: [word],
+  }] })
+  expect((await call('GET', feedbackPath + '?from=2028-02-26&to=2028-02-26', adminA)).json().records).toEqual([])
+  expect((await call('GET', feedbackPath + '?from=2028-02-28&to=2028-02-28', adminA)).json().records).toEqual([])
+  expect((await call('GET', feedbackPath + '?from=2028-02-28&to=2028-02-27', adminA)).statusCode).toBe(400)
+  expect((await call('GET', feedbackPath + feedbackDays, adminB)).statusCode).toBe(404)
+  expect((await call('PUT', feedbackPath + feedbackDays, adminB, { comment: '不可写入' })).statusCode).toBe(404)
+  expect((await call('PUT', feedbackPath + feedbackDays, adminA, { comment: '  加强发音练习。  ' })).json()).toEqual({ comment: '加强发音练习。' })
+  expect((await call('POST', `${feedbackPath}/export${feedbackDays}`, adminA)).json()).toEqual({
+    ...feedback.json(), comment: '加强发音练习。',
+  })
+  expect((await call('GET', feedbackPath + '?from=2028-02-26&to=2028-02-27', adminA)).json())
+    .toMatchObject({ comment: '', records: feedback.json().records })
   expect((await call('GET', `${agenda}overdue`, adminA)).json().tasks.map(({ id }: { id: string }) => id)).toEqual([tasks[1].id])
   const changedPath = `/api/reviews/${tasks[3].id}`
   const edit = { revision: 0, dueOn: '2028-03-01', dueTime: '09:15' }
@@ -491,7 +559,7 @@ it('plans reviews once, limits practice to studied words, and puts forgotten wor
   const rebuildPath = `${reviews}/rebuild`
   const beforeRebuild = (await call('GET', reviews, adminA)).json().reviews
   const snapshot = beforeRebuild.map((task: { id: string; revision: number; doneAt: number | null }) => ({ id: task.id, revision: task.revision, done: task.doneAt !== null }))
-  const rebuildPlan = { plan: { count: 5, dueOn: '2029-01-01', dueTime: '17:10' }, snapshot }
+  const rebuildPlan = { plan: { count: 4, dueOn: '2029-01-01', dueTime: '17:10' }, snapshot }
   expect((await call('POST', rebuildPath, adminB, rebuildPlan)).statusCode).toBe(404)
   const rebuilt = await call('POST', rebuildPath, adminA, rebuildPlan)
   expect(rebuilt.statusCode, rebuilt.body).toBe(200)
@@ -499,7 +567,7 @@ it('plans reviews once, limits practice to studied words, and puts forgotten wor
   expect(afterRebuild[0]).toEqual(beforeRebuild[0])
   expect(afterRebuild[1]).toMatchObject({ id: tasks[1].id, ordinal: 2, dueOn: '2029-01-01', dueTime: '17:10', revision: 1 })
   expect(afterRebuild[3]).toMatchObject({ id: tasks[3].id, ordinal: 4, dueOn: '2029-01-04', dueTime: null, cancelledAt: null, revision: 3 })
-  expect(afterRebuild.slice(5)).toEqual(beforeRebuild.slice(5))
+  expect(afterRebuild.slice(4)).toEqual(beforeRebuild.slice(4))
   expect((await call('POST', rebuildPath, adminA, rebuildPlan)).statusCode).toBe(409)
   expect((await call('GET', reviews, adminA)).json()).toEqual(rebuilt.json())
   await expect(migrateDown(pool, migrations, migrationOrder.length - 5)).rejects.toThrow(/edited review schedules/)
@@ -507,9 +575,11 @@ it('plans reviews once, limits practice to studied words, and puts forgotten wor
   const next = await call('POST', '/api/lessons', adminA, input)
   expect(next.json().lesson.state.pretestWords.map((word: { word: string }) => word.word)).toEqual(['apple', 'fresh'])
 
-  const academic = session(await call('POST', '/api/login', undefined, { username: 'academic_a', password: '123456' }))
+  const academicStaff = await call('POST', '/api/staff', adminA, { username: 'review_academic', name: '复习教务', role: 'academic' })
+  const academic = session(await call('POST', '/api/login', undefined, { username: 'review_academic', password: academicStaff.json().temporaryPassword }))
   expect((await call('GET', `${agenda}today`, academic)).statusCode).toBe(403)
-  const teacher = session(await call('POST', '/api/login', undefined, { username: 'teacher_a', password: '123456' }))
+  const teacherStaff = await call('POST', '/api/staff', adminA, { username: 'review_teacher', name: '复习老师', role: 'teacher' })
+  const teacher = session(await call('POST', '/api/login', undefined, { username: 'review_teacher', password: teacherStaff.json().temporaryPassword }))
   const { id: teacherId } = (await call('GET', '/api/me', teacher)).json().user
   const studentPath = `/api/students/${input.studentId}`
   const rebuiltDay = '/api/reviews?day=2029-01-02&bucket=today'
@@ -575,7 +645,7 @@ it('requires active book access, the current student assignment, and a valid act
   const unassigned = await call('POST', '/api/students', adminA, { name: '未开通' })
   expect((await call('POST', '/api/lessons', adminA, { ...input, studentId: unassigned.json().student.id })).statusCode).toBe(404)
   const created = await call('POST', '/api/staff', adminA, { username: 'lesson_teacher', name: '课堂老师', role: 'teacher' })
-  const teacher = session(await call('POST', '/api/login', undefined, { username: 'lesson_teacher', password: '123456' }))
+  const teacher = session(await call('POST', '/api/login', undefined, { username: 'lesson_teacher', password: created.json().temporaryPassword }))
   expect((await call('POST', '/api/lessons', teacher, input)).statusCode).toBe(404)
   const studentPath = `/api/students/${input.studentId}`
   const teacherId = created.json().member.id
@@ -670,6 +740,9 @@ it('keeps lessons, notes and reviews readable but blocks writes and export after
   expect((await call('GET', `${path}/notes`, solo)).json()).toEqual({ notes: { [wordId]: '保留这条课堂笔记' } })
   expect((await call('GET', `/api/students/${input.studentId}/lessons`, solo)).json().lessons).toHaveLength(1)
   expect((await call('GET', review, solo)).json().review).toEqual(task)
+  const feedback = `/api/students/${input.studentId}/review-feedback`
+  const period = '?from=2096-03-01&to=2096-03-01'
+  expect((await call('GET', feedback + period, solo)).statusCode).toBe(200)
   const mutations: [HTTPMethods, string, object | undefined][] = [
     ['POST', '/api/staff', { username: 'expired_staff', name: '不可新增', role: 'teacher' }],
     ['POST', '/api/students', { name: '不可新增' }],
@@ -685,6 +758,8 @@ it('keeps lessons, notes and reviews readable but blocks writes and export after
     ['POST', `${review}/cancel`, { revision: 0 }],
     ['POST', `${review}/finish`, { mode: 'word-to-meaning', forgotIds: [wordId] }],
     ['GET', `${path}/export`, undefined],
+    ['POST', `${feedback}/export${period}`, undefined],
+    ['PUT', feedback + period, { comment: '不可保存' }],
   ]
   for (const [method, url, payload] of mutations) {
     const blocked = await call(method, url, solo, payload)
@@ -702,10 +777,12 @@ it('resets a staff password without keeping old sessions or granting access to o
   const member = await call('POST', '/api/staff', adminA, { username: 'reset_test_teacher', name: '重置测试', role: 'teacher' })
   expect(member.statusCode, member.body).toBe(201)
   const id: string = member.json().member.id
+  const initialPassword: string = member.json().temporaryPassword
+  expect(initialPassword).toMatch(/^[A-Za-z0-9_-]{24}$/)
   const route = `/api/staff/${id}/reset-password`
   const signIn = (secret: string) => call('POST', '/api/login', undefined, { username: 'reset_test_teacher', password: secret })
-  const old = session(await signIn('123456'))
-  const oldAgain = session(await signIn('123456'))
+  const old = session(await signIn(initialPassword))
+  const oldAgain = session(await signIn(initialPassword))
   const oldActor = await (await createAuth(pool)).find(old.split('=')[1])
   expect(oldActor).toBeDefined()
   expect((await call('POST', route, old)).statusCode).toBe(403)
@@ -715,7 +792,8 @@ it('resets a staff password without keeping old sessions or granting access to o
   expect(reset.statusCode, reset.body).toBe(200)
   const { temporaryPassword } = reset.json()
   expect(temporaryPassword).toMatch(/^[A-Za-z0-9_-]{24}$/)
-  expect((await signIn('123456')).statusCode).toBe(401)
+  expect(temporaryPassword).not.toBe(initialPassword)
+  expect((await signIn(initialPassword)).statusCode).toBe(401)
   for (const token of [old, oldAgain]) expect((await call('GET', '/api/me', token)).statusCode).toBe(401)
   await expect(withActor(pool, oldActor!, 'write', async () => 'must not run')).rejects.toMatchObject({ statusCode: 401 })
   const next = session(await signIn(temporaryPassword))
@@ -725,6 +803,43 @@ it('resets a staff password without keeping old sessions or granting access to o
   expect(second.json().temporaryPassword).not.toBe(temporaryPassword)
   expect((await signIn(temporaryPassword)).statusCode).toBe(401)
   expect((await call('GET', '/api/me', next)).statusCode).toBe(401)
+  // 首次改密后 mustChangePassword 清除，旧会话失效且新会话可用
+  const tempLogin = await signIn(second.json().temporaryPassword)
+  expect(tempLogin.json().user.mustChangePassword).toBe(true)
+  const tempToken = session(tempLogin)
+  const tempOther = session(await signIn(second.json().temporaryPassword))
+  const ownPassword = 'teacher-new-password-2026'
+  const changed = await call('POST', '/api/account/password', tempToken, {
+    currentPassword: second.json().temporaryPassword, newPassword: ownPassword,
+  })
+  expect(changed.statusCode, changed.body).toBe(200)
+  expect(changed.json().user.mustChangePassword).toBe(false)
+  const rotatedToken = session(changed)
+  expect((await call('GET', '/api/me', tempOther)).statusCode).toBe(401)
+  expect((await call('GET', '/api/me', rotatedToken)).statusCode).toBe(200)
+  // 停用单个员工后无法登录、旧会话失效、且不再出现在可分配老师列表；重新启用后恢复
+  const rotatedActor = await (await createAuth(pool)).find(rotatedToken.split('=')[1])
+  expect(rotatedActor).toBeDefined()
+  expect((await call('PATCH', `/api/staff/${id}`, rotatedToken, { enabled: false })).statusCode).toBe(403)
+  expect((await call('PATCH', `/api/staff/${id}`, adminB, { enabled: false })).statusCode).toBe(404)
+  expect((await call('PATCH', `/api/staff/${a.accountId}`, adminA, { enabled: false })).statusCode).toBe(404)
+  const disabled = await call('PATCH', `/api/staff/${id}`, adminA, { enabled: false })
+  expect(disabled.statusCode, disabled.body).toBe(200)
+  expect(disabled.json().member.disabledAt).toEqual(expect.any(Number))
+  expect((await call('GET', '/api/me', rotatedToken)).statusCode).toBe(401)
+  expect((await signIn(ownPassword)).statusCode).toBe(401)
+  await expect(withActor(pool, rotatedActor!, 'write', async () => 'must not run')).rejects.toMatchObject({ statusCode: 401 })
+  expect((await call('GET', '/api/teachers', adminA)).json().teachers.map((t: { id: string }) => t.id)).not.toContain(id)
+  const reenabled = await call('PATCH', `/api/staff/${id}`, adminA, { enabled: true })
+  expect(reenabled.statusCode, reenabled.body).toBe(200)
+  expect(reenabled.json().member.disabledAt).toBeNull()
+  expect((await signIn(ownPassword)).statusCode).toBe(200)
+  // 健康检查与登录限流
+  expect((await call('GET', '/healthz')).json()).toEqual({ ok: true })
+  for (let i = 0; i < 15; i += 1) {
+    expect((await call('POST', '/api/login', undefined, { username: 'rate_limit_probe', password: 'wrong' })).statusCode).toBe(401)
+  }
+  expect((await call('POST', '/api/login', undefined, { username: 'rate_limit_probe', password: 'wrong' })).statusCode).toBe(429)
 })
 
 it('reserves the default catalog ID before the workbook is installed', async () => {
@@ -740,7 +855,8 @@ it('upgrades a legacy built-in without changing IDs, and manages copies across w
   try {
     const file = join(dir, 'synthetic.xlsx')
     await writeFile(file, testWorkbook())
-    expect(await migrateDown(pool, migrations, 1)).toEqual(['010_wordbook_catalog'])
+    const from010 = migrationOrder.slice(9)
+    expect(await migrateDown(pool, migrations, from010.length)).toEqual([...from010].reverse())
     const legacyWords = JSON.stringify([
       { word: 'light', meaning: '光', phonetic: '/laɪt/', pos: 'n.', unit: '1' },
       { word: 'light', meaning: '轻的', phonetic: '/laɪt/', pos: 'adj.', unit: '2' },
@@ -748,13 +864,19 @@ it('upgrades a legacy built-in without changing IDs, and manages copies across w
     await pool.query(`INSERT INTO builtin_wordbook_template (name, words) VALUES ('总词库', $1)`, [legacyWords])
     const { rows: [legacy] } = await pool.query<{ id: string }>(`INSERT INTO wordbooks (tenant_id, name, words, built_in)
       VALUES ($1, '总词库', $2, true) RETURNING id`, [a.tenantId, legacyWords])
-    const assigned = await call('POST', '/api/students', adminA, { name: '迁移前已分配', wordbookIds: [legacy!.id] })
-    expect(assigned.statusCode, assigned.body).toBe(201)
+    const { rows: [legacyStudent] } = await pool.query<{ id: string }>(`INSERT INTO students (tenant_id, name, note, teacher_id)
+      VALUES ($1, '迁移前已分配', '', $2) RETURNING id`, [a.tenantId, a.accountId])
+    await pool.query(`INSERT INTO student_wordbooks (tenant_id, student_id, wordbook_id) VALUES ($1, $2, $3)`,
+      [a.tenantId, legacyStudent!.id, legacy!.id])
+    expect(await migrateUp(pool, migrations)).toEqual(from010)
     const legacyLesson = await call('POST', '/api/lessons', adminA, {
-      studentId: assigned.json().student.id, wordbookId: legacy!.id, durationMinutes: 30,
+      studentId: legacyStudent!.id, wordbookId: legacy!.id, durationMinutes: 30,
     })
     expect(legacyLesson.statusCode, legacyLesson.body).toBe(200)
-    expect(await migrateUp(pool, migrations)).toEqual(['010_wordbook_catalog'])
+    const assigned = { json: () => ({ student: (({ id }) => ({
+      id, name: '迁移前已分配', note: '', grade: '', substituteTeacher: '',
+      teacherId: a.accountId, teacherName: '管理员甲', wordbookIds: [legacy!.id],
+    }))(legacyStudent!) }) }
     expect(await installBuiltinWordbook(pool, file)).toEqual({ entries: 2, workspaces: 0 })
     const builtInA = (await call('GET', '/api/wordbooks', adminA)).json().wordbooks.filter((book: { builtIn: boolean }) => book.builtIn)
     expect(builtInA).toEqual([{ id: legacy!.id, name: '总词库', wordCount: 2, builtIn: true, category: null }])
@@ -833,8 +955,8 @@ it('upgrades a legacy built-in without changing IDs, and manages copies across w
       has_column_privilege('wordclass_runtime', 'system_wordbook_catalog', 'words', 'SELECT') AS template,
       has_column_privilege('wordclass_runtime', 'wordbooks', 'words', 'UPDATE') AS replace_words,
       has_function_privilege('wordclass_runtime', 'wc_publish_system_wordbook(uuid,text,text,jsonb,text)', 'EXECUTE') AS publish`)).rows[0])
-      .toEqual({ mark: false, template: false, replace_words: false, publish: false })
-    await expect(migrateDown(pool, migrations, 1)).rejects.toThrow(/built-in wordbooks/)
+      .toEqual({ mark: false, template: false, replace_words: true, publish: false })
+    await expect(migrateDown(pool, migrations, from010.length)).rejects.toThrow(/built-in wordbooks/)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

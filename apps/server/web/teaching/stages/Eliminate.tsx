@@ -56,7 +56,7 @@ export function Eliminate({ state, dispatch }: StageProps) {
                     number={number}
                     visibility={judging ? 'english-meaning' : 'english'}
                     selected={judging}
-                    onClick={() => playVoice(word.word)}
+                    onClick={() => playVoice(word.id)}
                     action={
                       <div className="row-actions">
                         {judging && (
@@ -76,7 +76,7 @@ export function Eliminate({ state, dispatch }: StageProps) {
                               judge(true)
                               return
                             }
-                            playVoice(word.word)
+                            playVoice(word.id)
                             dispatch({ type: 'elim-place', id })
                           }}
                         >

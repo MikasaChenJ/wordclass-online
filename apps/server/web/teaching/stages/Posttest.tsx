@@ -25,7 +25,7 @@ export function Posttest({ state, dispatch }: StageProps) {
               okLabel="掌握"
               badLabel="未掌握"
               onClick={() => {
-                playVoice(word.word)
+                playVoice(word.id)
                 dispatch({ type: 'click-card', id: word.id })
               }}
               onMark={(mastered) => {

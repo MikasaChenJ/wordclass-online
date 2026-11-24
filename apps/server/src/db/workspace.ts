@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from 'pg'
 import { HttpIssue } from '../http-issue.ts'
 
-export type User = { id: string; username: string; name: string; role: 'admin' | 'teacher' | 'academic'; tenantName: string }
+export type User = { id: string; username: string; name: string; role: 'admin' | 'teacher' | 'academic'; tenantName: string; mustChangePassword: boolean }
 export type Subscription = { subscription: 'internal' | 'unpaid' | 'active' | 'expired'; validThrough: string | null }
 export type Actor = User & Subscription & { tenantId: string; tenantEpoch: number; credentialEpoch: number }
 
@@ -12,8 +12,8 @@ export const subscriptionColumns = (table: 't' | 'tenants') => `
     WHEN ${table}.valid_through >= (clock_timestamp() AT TIME ZONE 'Asia/Shanghai')::date THEN 'active'
     ELSE 'expired' END AS subscription`
 
-export function publicUser({ id, username, name, role, tenantName, subscription, validThrough }: Actor): User & Subscription {
-  return { id, username, name, role, tenantName, subscription, validThrough }
+export function publicUser({ id, username, name, role, tenantName, mustChangePassword, subscription, validThrough }: Actor): User & Subscription {
+  return { id, username, name, role, tenantName, mustChangePassword, subscription, validThrough }
 }
 
 export async function readSubscription(client: PoolClient, tenantId: string) {
@@ -47,16 +47,18 @@ export async function lockWorkspace(client: PoolClient, tenantId: string, enroll
   return workspace
 }
 
-export async function lockCredentialEpoch(client: PoolClient, tenantId: string, accountId: string) {
-  const { rows: [account] } = await client.query<{ epoch: number | null }>('SELECT wc_lock_auth_epoch($1, $2) AS epoch', [tenantId, accountId])
-  return account!.epoch
+export async function lockAccountAuth(client: PoolClient, tenantId: string, accountId: string) {
+  const { rows: [account] } = await client.query<{ credential_epoch: number; disabled_at: Date | null }>(
+    'SELECT credential_epoch, disabled_at FROM wc_lock_account_auth($1, $2)', [tenantId, accountId])
+  return account
 }
 
 export function withActor<T>(pool: Pool, actor: Actor, access: 'read' | 'write' | 'export' | 'enroll' | 'edit-books', run: (client: PoolClient) => Promise<T>): Promise<T> {
   return transaction(pool, async (client) => {
     const workspace = await lockWorkspace(client, actor.tenantId, access === 'enroll' || access === 'edit-books')
     if (!workspace || workspace.disabled_at || workspace.session_epoch !== actor.tenantEpoch) throw new HttpIssue(401, '请重新登录')
-    if (await lockCredentialEpoch(client, actor.tenantId, actor.id) !== actor.credentialEpoch) throw new HttpIssue(401, '请重新登录')
+    const accountAuth = await lockAccountAuth(client, actor.tenantId, actor.id)
+    if (!accountAuth || accountAuth.disabled_at || accountAuth.credential_epoch !== actor.credentialEpoch) throw new HttpIssue(401, '请重新登录')
     if (access !== 'read' && workspace.student_limit !== null) {
       // Read the Beijing date after locking, so a wait across midnight cannot admit an expired operation.
       const { subscription } = await readSubscription(client, actor.tenantId)

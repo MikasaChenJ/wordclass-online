@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="wc-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0b8a64"/>
+      <stop offset="55%" stop-color="#087453"/>
+      <stop offset="100%" stop-color="#054e39"/>
+    </linearGradient>
+    <linearGradient id="wc-spark" x1="32" y1="9" x2="32" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff1b8"/>
+      <stop offset="100%" stop-color="#f3c14b"/>
+    </linearGradient>
+    <linearGradient id="wc-right-page" x1="33" y1="22" x2="52" y2="49" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#dff8ef"/>
+      <stop offset="100%" stop-color="#bcecd9"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 品牌祖母绿圆角底板 -->
+  <rect width="64" height="64" rx="16" fill="url(#wc-bg)"/>
+  <rect x="1" y="1" width="62" height="62" rx="15" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
+
+  <!-- 记忆星芒：象征词义点亮与抗遗忘记忆 -->
+  <path d="M32 9.2C32.55 13 34.4 14.85 38.2 15.4C34.4 15.95 32.55 17.8 32 21.6C31.45 17.8 29.6 15.95 25.8 15.4C29.6 14.85 31.45 13 32 9.2Z" fill="url(#wc-spark)"/>
+
+  <!-- 展开的词书左页（词条页） -->
+  <path d="M12 24.8C12 22.9 13.7 21.5 15.6 21.9C21.8 23.1 26.8 25.7 30.8 29.7C31.3 30.2 31.5 30.8 31.5 31.5V48.5C31.5 49.6 30.3 50.3 29.4 49.6C25.4 46.7 20.4 44.7 14.8 43.9C13.2 43.7 12 42.3 12 40.7V24.8Z" fill="#ffffff"/>
+
+  <!-- 展开的词书右页（发音页） -->
+  <path d="M52 24.8C52 22.9 50.3 21.5 48.4 21.9C42.2 23.1 37.2 25.7 33.2 29.7C32.7 30.2 32.5 30.8 32.5 31.5V48.5C32.5 49.6 33.7 50.3 34.6 49.6C38.6 46.7 43.6 44.7 49.2 43.9C50.8 43.7 52 42.3 52 40.7V24.8Z" fill="url(#wc-right-page)"/>
+
+  <!-- 左页词条暗纹 -->
+  <path d="M16.8 29.8L26.2 32.8M16.8 36.2L23.8 38.4" stroke="#087453" stroke-opacity="0.34" stroke-width="2.2" stroke-linecap="round"/>
+
+  <!-- 右页发音声波 -->
+  <circle cx="38.8" cy="36.2" r="1.8" fill="#087453" fill-opacity="0.62"/>
+  <path d="M42.6 33.1A4.8 4.8 0 0 1 42.6 39.3M45.8 30.6A8.4 8.4 0 0 1 45.8 41.8" stroke="#087453" stroke-opacity="0.52" stroke-width="2.1" stroke-linecap="round"/>
+</svg>

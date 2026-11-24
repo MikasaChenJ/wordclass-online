@@ -51,6 +51,7 @@ export type LessonState = Ctx & {
   id: string
   studentId: string
   wordbookId: string
+  units?: string[]
   startedAt: number
   durationMinutes: LessonDuration
   past: Snapshot[]
@@ -84,6 +85,7 @@ export function createLesson(input: {
   id: string
   studentId: string
   wordbookId: string
+  units?: string[]
   pretestWords: Word[]
   durationMinutes: LessonDuration
   now: number
@@ -93,6 +95,7 @@ export function createLesson(input: {
     id: input.id,
     studentId: input.studentId,
     wordbookId: input.wordbookId,
+    ...(input.units?.length && { units: input.units }),
     startedAt: input.now,
     durationMinutes: input.durationMinutes,
     past: [],

@@ -1,7 +1,9 @@
-export const reviewCounts = [5, 10] as const
+export const maxReviewCount = 10
+export const defaultReviewCount = 5
+export const reviewCounts = Array.from({ length: maxReviewCount }, (_, i) => i + 1)
 export const reviewModes = ['word-to-meaning', 'meaning-to-word'] as const
 export type ReviewMode = typeof reviewModes[number]
-export type ReviewPlan = { count: typeof reviewCounts[number]; dueOn: string; dueTime: string }
+export type ReviewPlan = { count: number; dueOn: string; dueTime: string }
 export type ReviewSlot = { ordinal: number; dueOn: string; dueTime: string | null }
 export type ReviewTask = ReviewSlot & { id: string; revision: number; doneAt: number | null; cancelledAt: number | null; forgotCount: number }
 
@@ -19,6 +21,7 @@ export function validReviewDay(day: string) {
 }
 
 export function validReviewPlan({ count, dueOn, dueTime }: ReviewPlan) {
+  if (!Number.isInteger(count) || count < 1 || count > maxReviewCount) return false
   if (!validReviewDay(dueOn) || !timePattern.test(dueTime)) return false
   const stamp = Date.parse(`${dueOn}T00:00:00Z`)
   return stamp + offsets[count - 1]! * dayMs < Date.parse('+010000-01-01T00:00:00Z')

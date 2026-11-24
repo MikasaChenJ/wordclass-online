@@ -3,7 +3,9 @@ import { createRoot } from 'react-dom/client'
 import { STAGE_LABEL } from '../../src/lesson-engine/types'
 import { nextLabel, totalGroups, type LessonAction, type LessonState } from '../../src/lesson-engine/reducer'
 import { segmentNumber } from '../../src/lesson-engine/flow'
-import { stopVoice } from './audio'
+import { filesForWords, prepareVoiceFiles, setPronunciation, stopVoice } from './audio'
+import { lessonVoiceWindow, nextVoiceWords, reviewVoiceBatchSize } from '../../src/lesson-engine/voice-window'
+import { useVoiceRows, VoiceMessage } from './voice-ui'
 import { isBlankClick } from './lib/blank-click'
 import { Panel } from './components/Panel'
 import { Pretest } from './stages/Pretest'
@@ -15,12 +17,20 @@ import { Summary } from './stages/Summary'
 import { NotesProvider } from './notes/NotesContext'
 import { ReviewView, type ReviewViewProps } from './Review'
 
-export { rebuildReviewSnapshot, rebuiltReviewSlots, reviewSlots, validReviewPlan } from '../../src/review-plan'
+export { defaultReviewCount, rebuildReviewSnapshot, rebuiltReviewSlots, reviewCounts, reviewSlots, validReviewPlan } from '../../src/review-plan'
 import './index.css'
 import './lesson.css'
 
 export { lessonReducer, lessonTotals, trainingDone } from '../../src/lesson-engine/reducer'
-export { stopVoice }
+export { setPronunciation, stopVoice, unlockVoice, prepareVoiceFiles } from './audio'
+
+export function prepareLessonVoice(lesson: { pronunciation?: Record<string, string>; state: LessonState }, signal?: AbortSignal) {
+  return prepareVoiceFiles(filesForWords(lesson.pronunciation, lessonVoiceWindow(lesson.state)), signal)
+}
+
+export function prepareReviewVoice(practice: { pronunciation?: Record<string, string>; words: { id: string }[] }, signal?: AbortSignal) {
+  return prepareVoiceFiles(filesForWords(practice.pronunciation, practice.words.slice(0, reviewVoiceBatchSize)), signal)
+}
 
 type ViewProps = {
   state: LessonState; studentName: string; status: string; error: boolean; disabled: boolean; wait: boolean
@@ -28,6 +38,7 @@ type ViewProps = {
   dispatch: (action: LessonAction) => void; onExit: () => void; onFinish: () => void
   onRecover?: { label: string; run: () => void } | undefined
   retryNotes: () => void; saveNote: (id: string, text: string) => Promise<string>; notePending: (pending: boolean) => void
+  pronunciation?: Record<string, string> | undefined
 }
 function detail(state: LessonState) {
   if (state.stage === 'eliminate') return `第 ${state.groupIndex + 1} 组 / 共 ${totalGroups(state)} 组`
@@ -37,11 +48,21 @@ function detail(state: LessonState) {
   return undefined
 }
 
-function Teaching({ state, studentName, status, error, disabled, wait, notes, notesError, dispatch, onExit, onFinish, onRecover, retryNotes, saveNote, notePending }: ViewProps) {
+function Teaching({ state, studentName, status, error, disabled, wait, notes, notesError, dispatch, onExit, onFinish, onRecover, retryNotes, saveNote, notePending, pronunciation }: ViewProps) {
   const [cutAt, setCutAt] = useState<string | null>(null)
   const stageKey = `${state.stage}:${state.groupIndex}`
+  const voiceScope = `${stageKey}:${state.pretestPage}`
+  const available = Boolean(pronunciation && Object.keys(pronunciation).length)
+  const region = useVoiceRows(voiceScope, available)
   const cut = cutAt === stageKey
-  useEffect(() => { stopVoice() }, [stageKey])
+  useEffect(() => { stopVoice() }, [voiceScope])
+  useEffect(() => {
+    const job = new AbortController()
+    const next = [...lessonVoiceWindow(state), ...nextVoiceWords(state)]
+    void prepareVoiceFiles(filesForWords(pronunciation, next), job.signal, false)
+    return () => job.abort()
+    // Only a fresh page or group changes the planned batch.
+  }, [voiceScope, pronunciation])
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
       const target = event.composedPath()[0]
@@ -67,14 +88,15 @@ function Teaching({ state, studentName, status, error, disabled, wait, notes, no
     case 'done': content = <Summary state={state} onFinish={onFinish} busy={wait} onContinue={() => dispatch({ type: 'continue-lesson' })} />; break
   }
   return <NotesProvider notes={notes} save={saveNote} onPending={notePending}>
-    <div className="online-panel" onClick={(event) => { if (!cut && !disabled && isBlankClick(event.target)) dispatch({ type: 'clear-selection' }) }}>
+    <div ref={region} className="online-panel" onClick={(event) => { if (!cut && !disabled && isBlankClick(event.target)) dispatch({ type: 'clear-selection' }) }}>
       <Panel lesson={state} label={STAGE_LABEL[state.stage]} detail={detail(state)} studentName={studentName}
         onExit={onExit} exitDisabled={wait} inert={cut || disabled} onUndo={() => dispatch({ type: 'undo' })}>
         {content}
       </Panel>
     </div>
-    <div className={`online-save${error ? ' is-error' : ''}`} role="status">
-      <span>{status}</span>
+    <div className={`online-save${error ? ' is-error' : ''}`}>
+      <span role="status">{status}</span>
+      {state.stage !== 'done' && <VoiceMessage available={available} />}
       {onRecover && <button type="button" onClick={onRecover.run}>{onRecover.label}</button>}
       {notesError && <><span>{notesError}</span><button type="button" onClick={retryNotes}>重试加载笔记</button></>}
     </div>
@@ -108,6 +130,7 @@ export function createTeachingView(host: HTMLElement) {
 
 export function mountReview(host: HTMLElement, props: ReviewViewProps) {
   const root = teachingRoot(host)
+  setPronunciation(props.pronunciation)
   root.render(<ReviewView {...props} />)
-  return () => root.unmount()
+  return () => { root.unmount(); setPronunciation() }
 }

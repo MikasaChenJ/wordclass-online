@@ -25,7 +25,7 @@ export function CardStage({ state, dispatch, onCut }: StageProps) {
     if (training) {
       const word = target !== null ? currentGroup(state)[target] : undefined
       if (!word) return
-      playVoice(word.word)
+      playVoice(word.id)
       dispatch({ type: 'click-card', id: word.id })
       return
     }
@@ -33,7 +33,7 @@ export function CardStage({ state, dispatch, onCut }: StageProps) {
     const nextAt = (at + 1) % cards.length
     setSpoken({ seed: state.seed, at: nextAt })
     const word = cards[nextAt]?.word
-    if (word) playVoice(word.word)
+    if (word) playVoice(word.id)
   }
   const speakingId = !training && at >= 0 ? cards[at]?.word.id : undefined
 
@@ -54,7 +54,7 @@ export function CardStage({ state, dispatch, onCut }: StageProps) {
                 speaking={word.id === speakingId}
                 noteable
                 onClick={() => {
-                  playVoice(word.word)
+                  playVoice(word.id)
                   dispatch({ type: 'click-card', id: word.id })
                 }}
               />

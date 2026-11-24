@@ -206,6 +206,10 @@
 .row-note-btn.has-note::after { content: ''; position: absolute; top: .45rem; right: .45rem; width: .5rem; height: .5rem; border-radius: 50%; background: var(--amber); }
 .row.is-selected .row-note-btn { color: rgba(255, 255, 255, .9); }
 .row.is-selected .row-note-btn:hover { background: rgba(255, 255, 255, .2); }
+.row .review-pronunciation[aria-pressed="true"] { background: var(--mint-soft); color: var(--green-deep); opacity: 1; }
+.review-word-result { display: flex; align-items: center; justify-content: end; flex: none; gap: .4rem; min-width: 4.7rem; padding-inline: .25rem; font-size: .9rem; font-weight: 700; }
+.review-word-pronunciation { display: grid; place-items: center; color: var(--green-deep); }
+.review-word-pronunciation .ico { width: 1rem; height: 1rem; }
 
 /* ---- 笔记面板：从右边滑出 ---- */
 .note-sheet { position: fixed; top: 0; right: 0; bottom: 0; z-index: 40; width: min(28rem, 92vw); display: grid; grid-template-rows: auto 1fr auto; gap: 1rem; padding: 1.4rem 1.4rem 1.2rem; background: #fff; box-shadow: -.6rem 0 2rem rgba(15, 60, 45, .18); animation: sheet-in .18s ease-out; font-size: 1.05rem; }

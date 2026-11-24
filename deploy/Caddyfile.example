@@ -1,0 +1,18 @@
+# 词课堂在线版 · Caddy 自动 HTTPS 反向代理配置示例
+# 复制到服务器 /etc/caddy/Caddyfile，替换域名和 X-Wordclass-Proxy-Token 后执行：
+#   sudo systemctl reload caddy
+
+your-domain.duckdns.org {
+	encode zstd gzip
+
+	# 禁止请求体超过业务限制（与后端 maxRequestBytes 保持一致）
+	request_body {
+		max_size 25MB
+	}
+
+	reverse_proxy 127.0.0.1:5190 {
+		header_up Host {host}
+		header_up X-Forwarded-Proto https
+		header_up X-Wordclass-Proxy-Token "替换成与 .env.production 一致的 43 位随机令牌"
+	}
+}

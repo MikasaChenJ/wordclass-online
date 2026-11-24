@@ -1,10 +1,12 @@
-import { createTeachingView, lessonReducer, lessonTotals, trainingDone, stopVoice } from '/teaching-ui.js'
+import { createTeachingView, lessonReducer, lessonTotals, trainingDone, setPronunciation } from '/teaching-ui.js'
 
 export function mountClassroom(host, initial, { request, onExit, onPlanReview }) {
   host.classList.add('local-teaching-host')
   const view = createTeachingView(host)
   let stored = initial
   let state = initial.state
+  let pronunciation = initial.pronunciation
+  setPronunciation(pronunciation)
   const pending = []
   let sending = false
   let finishing = false
@@ -30,7 +32,7 @@ export function mountClassroom(host, initial, { request, onExit, onPlanReview })
     closed = true
     window.clearTimeout(auto)
     window.removeEventListener('beforeunload', protect)
-    stopVoice()
+    setPronunciation()
     view.destroy()
     onExit(finished)
   }
@@ -70,6 +72,8 @@ export function mountClassroom(host, initial, { request, onExit, onPlanReview })
       const { lesson } = await request(url)
       stored = lesson
       state = lesson.state
+      pronunciation = lesson.pronunciation
+      setPronunciation(pronunciation)
       pending.length = 0
       issue = null
       terminalIssue = ''
@@ -131,6 +135,7 @@ export function mountClassroom(host, initial, { request, onExit, onPlanReview })
       : noAccess && !editingNote ? { label: '放弃未保存操作并返回', run: () => { pending.length = 0; leave(false) } }
       : { label: '重试保存', run: drain }
     view.render({ state, studentName: stored.studentName, status, error: !!(issue || terminalIssue || notesError),
+      pronunciation,
       disabled: !!issue || finishing, wait: busy(), notes, notesError, dispatch, onExit: () => leave(stored.finishedAt !== null),
       onFinish: requestFinish, onRecover, retryNotes: loadNotes, saveNote, notePending })
   }

@@ -31,7 +31,7 @@ export function Pretest({ state, dispatch, notes }: StageProps & { notes?: Recor
                 badLabel="不会"
                 note={notes?.[word.id]}
                 onClick={() => {
-                  playVoice(word.word)
+                  playVoice(word.id)
                   dispatch({ type: 'click-card', id: word.id })
                 }}
                 onMark={(known) => {

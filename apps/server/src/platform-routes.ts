@@ -7,6 +7,7 @@ import { defaultStudentLimit, digest, insertTenantOwner, loginFields, nameField,
   sessionSeconds, studentLimitField, usernameField, validToken } from './auth.ts'
 import { subscriptionColumns, transaction, type Subscription } from './db/workspace.ts'
 import { HttpIssue } from './http-issue.ts'
+import type { createLoginLimiter } from './rate-limit.ts'
 import { wordbookDetails, wordbookInput, wordbookProjection, type Wordbook } from './wordbook-input.ts'
 
 const cookie = 'wc_platform_session'
@@ -70,16 +71,27 @@ async function getWorkspace(db: PoolClient, id: string, lock = false) {
   return row
 }
 
-export async function registerPlatformRoutes(app: FastifyInstance, pool: Pool) {
+export async function registerPlatformRoutes(
+  app: FastifyInstance,
+  pool: Pool,
+  options: { secureCookie?: boolean; loginLimiter?: ReturnType<typeof createLoginLimiter> } = {},
+) {
   const dummyHash = await hash(randomBytes(32))
+  const platformCookieOptions = { ...cookieOptions, ...(options.secureCookie ? { secure: true } : {}) } as const
 
   app.get('/api/platform/me', async (request) => withPlatform(pool, async (db) => ({ user: await requireOperator(db, request) })))
   app.post('/api/platform/login', async (request, reply) => {
     const { username, password } = loginFields.parse(request.body)
+    const rateKey = `platform:${username}`
+    if (options.loginLimiter?.isBlocked(rateKey)) throw new HttpIssue(429, '登录尝试过于频繁，请 15 分钟后再试')
     const { user, token } = await withPlatform(pool, async (db) => {
       const { rows: [account] } = await db.query<Operator & { password_hash: string }>(
         'SELECT id, name, username, password_hash FROM platform_accounts WHERE username = $1', [username])
-      if (!await verify(account?.password_hash ?? dummyHash, password) || !account) throw new HttpIssue(401, '平台账号或密码不正确')
+      if (!await verify(account?.password_hash ?? dummyHash, password) || !account) {
+        options.loginLimiter?.recordFailure(rateKey)
+        throw new HttpIssue(401, '平台账号或密码不正确')
+      }
+      options.loginLimiter?.clear(rateKey)
       const previous = request.cookies[cookie]
       if (validToken(previous)) await db.query('DELETE FROM platform_sessions WHERE token_hash = $1', [digest(previous)])
       const token = randomBytes(32).toString('base64url')
@@ -87,13 +99,13 @@ export async function registerPlatformRoutes(app: FastifyInstance, pool: Pool) {
         VALUES ($1, $2, now() + $3 * interval '1 second')`, [digest(token), account.id, sessionSeconds])
       return { user: { id: account.id, name: account.name, username: account.username }, token }
     })
-    reply.setCookie(cookie, token, { ...cookieOptions, maxAge: sessionSeconds })
+    reply.setCookie(cookie, token, { ...platformCookieOptions, maxAge: sessionSeconds })
     return { user }
   })
   app.post('/api/platform/logout', async (request, reply) => {
     const token = request.cookies[cookie]
     if (validToken(token)) await withPlatform(pool, (db) => db.query('DELETE FROM platform_sessions WHERE token_hash = $1', [digest(token)]))
-    return reply.clearCookie(cookie, cookieOptions).code(204).send()
+    return reply.clearCookie(cookie, platformCookieOptions).code(204).send()
   })
 
   app.get('/api/platform/wordbooks', async (request) => withPlatform(pool, async (db) => {

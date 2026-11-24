@@ -6,7 +6,9 @@ import { withActor, type Actor } from './db/workspace.ts'
 import { HttpIssue } from './http-issue.ts'
 import { createLesson, lessonReducer, lessonTotals, type LessonState } from './lesson-engine/reducer.ts'
 import type { Word } from './lesson-engine/types.ts'
-import { rebuildReviewSnapshot, rebuiltReviewSlots, reviewModes, reviewSlots, timePattern, validReviewDay, validReviewPlan, type ReviewMode, type ReviewSlot, type ReviewTask } from './review-plan.ts'
+import { lessonVoiceWindow } from './lesson-engine/voice-window.ts'
+import type { YoudaoAudio } from './youdao-audio.ts'
+import { maxReviewCount, rebuildReviewSnapshot, rebuiltReviewSlots, reviewModes, reviewSlots, timePattern, validReviewDay, validReviewPlan, type ReviewMode, type ReviewSlot, type ReviewTask } from './review-plan.ts'
 
 const uuid = z.string().uuid()
 const revision = z.number().int().min(0).max(2147483646)
@@ -20,17 +22,25 @@ const actionSchema = z.discriminatedUnion('type', [
   bare('click-card').extend({ id: z.string().regex(/^[a-f0-9]{64}$/) }),
   bare('elim-place').extend({ id: z.string().regex(/^[a-f0-9]{64}$/) }), bare('elim-judge').extend({ correct: z.boolean() }),
 ])
-const startSchema = z.object({ studentId: uuid, wordbookId: uuid, durationMinutes: z.union([z.literal(30), z.literal(60)]) }).strict()
+const startSchema = z.object({
+  studentId: uuid, wordbookId: uuid, durationMinutes: z.union([z.literal(30), z.literal(60)]),
+  units: z.array(z.string().trim().max(120)).max(5000).default([]),
+}).strict()
 const editSchema = z.object({ revision, requestId: uuid, action: actionSchema }).strict()
 const idSchema = z.object({ id: uuid })
 const noteParams = idSchema.extend({ wordId: z.string().regex(/^[a-f0-9]{64}$/) })
 const noteInput = z.object({ text: z.string().max(2000).transform((text) => text.trim()) }).strict()
-const reviewPlanInput = z.object({ count: z.union([z.literal(5), z.literal(10)]), dueOn: z.string(), dueTime: z.string() })
+const reviewPlanInput = z.object({ count: z.number().int().min(1).max(maxReviewCount), dueOn: z.string(), dueTime: z.string() })
   .strict().refine(validReviewPlan)
-const rebuildInput = z.object({ plan: reviewPlanInput, snapshot: z.array(z.object({ id: uuid, revision: z.number().int().min(0).max(2147483647), done: z.boolean() }).strict()).max(10) }).strict()
+const rebuildInput = z.object({ plan: reviewPlanInput, snapshot: z.array(z.object({ id: uuid, revision: z.number().int().min(0).max(2147483647), done: z.boolean() }).strict()).max(maxReviewCount) }).strict()
 const finishSchema = z.object({ revision, reviewPlan: reviewPlanInput.optional() }).strict()
-const reviewResultInput = z.object({ mode: z.enum(reviewModes), forgotIds: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(5000) }).strict()
+const reviewWordIds = z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(5000)
+const reviewResultInput = z.object({
+  mode: z.enum(reviewModes), forgotIds: reviewWordIds, pronunciationIds: reviewWordIds.default([]),
+}).strict()
 const reviewDay = z.string().refine(validReviewDay)
+const feedbackRange = z.object({ from: reviewDay, to: reviewDay }).strict().refine(({ from, to }) => from <= to)
+const feedbackComment = z.object({ comment: z.string().max(2000).transform((text) => text.trim()) }).strict()
 const reviewEdit = z.object({ revision, dueOn: reviewDay, dueTime: z.string().regex(timePattern).nullable() }).strict()
 const reviewAgendaQuery = z.object({
   day: reviewDay,
@@ -40,31 +50,39 @@ const reviewAgendaQuery = z.object({
   ])).optional(),
 }).strict()
 const reviewAgendaPageSize = 25
-type AgendaTask = ReviewSlot & { id: string; revision: number; studentName: string; wordbookName: string; startedAt: number | null; doneAt: number | null }
+type AgendaTask = ReviewSlot & { id: string; revision: number; studentId: string; studentName: string; wordbookName: string; startedAt: number | null; doneAt: number | null }
 type AgendaPage = { tasks: AgendaTask[]; total: number; pending: number }
 
 type Status = 'known' | 'learned' | 'unmastered'
 type Pair = { studentId: string; wordbookId: string }
-type Book = { wordbookName: string; studentName: string; words: BookEntry[] }
+type StudentProfile = { grade: string; substituteTeacher: string }
+type Book = { wordbookName: string; studentName: string; words: BookEntry[]; profile: StudentProfile; builtIn: boolean }
 type BookEntry = Pick<Word, 'word' | 'meaning'> & Partial<Pick<Word, 'phonetic' | 'pos' | 'unit'>>
-type LessonRow = { state: LessonState; revision: number; last_request_id: string | null; finished_at: Date | null }
-const columns = 'state, revision, last_request_id, finished_at'
+type LessonRow = { state: LessonState; revision: number; last_request_id: string | null; finished_at: Date | null; teacher_comment: string }
+const columns = 'state, revision, last_request_id, finished_at, teacher_comment'
 const envelope = (row: LessonRow, { studentName, wordbookName }: Book) => ({
   lesson: { state: row.state, revision: row.revision, finishedAt: row.finished_at?.getTime() ?? null, studentName, wordbookName },
 })
 const inaccessible = () => new HttpIssue(404, '找不到该课堂，或学生未开通此词库')
 
+async function lockAssignedStudent(db: PoolClient, actor: Actor, studentId: string, write: boolean) {
+  const { rows: [student] } = await db.query<StudentProfile & { name: string }>(`SELECT name, grade, substitute_teacher AS "substituteTeacher"
+    FROM students WHERE tenant_id = $1 AND id = $2 AND teacher_id = $3
+    FOR ${write ? 'UPDATE' : 'SHARE'}`, [actor.tenantId, studentId, actor.id])
+  return student
+}
+
 async function lockAccess(db: PoolClient, actor: Actor, pair: Pair, write: boolean): Promise<Book> {
   // Student and book-access edits lock this same row first, so a class cannot commit across a permission change.
   const { tenantId } = actor
-  const { rows: [student] } = await db.query<{ name: string }>(`SELECT name FROM students WHERE tenant_id = $1 AND id = $2 AND teacher_id = $3
-    FOR ${write ? 'UPDATE' : 'SHARE'}`, [tenantId, pair.studentId, actor.id])
+  const student = await lockAssignedStudent(db, actor, pair.studentId, write)
   if (!student) throw inaccessible()
-  const { rows: [book] } = await db.query<Omit<Book, 'studentName'>>(`SELECT b.name AS "wordbookName", b.words
+  const { rows: [book] } = await db.query<Pick<Book, 'wordbookName' | 'words' | 'builtIn'>>(`SELECT b.name AS "wordbookName", b.words, b.built_in AS "builtIn"
     FROM wordbooks b JOIN student_wordbooks sw ON b.tenant_id = sw.tenant_id AND b.id = sw.wordbook_id
     WHERE sw.tenant_id = $1 AND sw.student_id = $2 AND sw.wordbook_id = $3`, [tenantId, pair.studentId, pair.wordbookId])
   if (!book) throw inaccessible()
-  return { studentName: student.name, ...book }
+  const { name: studentName, ...profile } = student
+  return { studentName, profile, ...book }
 }
 
 async function getLesson(db: PoolClient, actor: Actor, id: string, write: boolean) {
@@ -78,13 +96,43 @@ async function getLesson(db: PoolClient, actor: Actor, id: string, write: boolea
 }
 
 type ReviewRow = Omit<ReviewTask, 'doneAt' | 'cancelledAt' | 'forgotCount'> & {
-  done_at: Date | null; cancelled_at: Date | null; mode: ReviewMode | null; forgot_ids: string[]; plannedOn: string; plannedTime: string | null
+  done_at: Date | null; cancelled_at: Date | null; mode: ReviewMode | null; forgot_ids: string[]; pronunciation_ids: string[];
+  plannedOn: string; plannedTime: string | null
 }
 const reviewColumns = `id, ordinal, revision, to_char(due_on, 'YYYY-MM-DD') AS "dueOn", left(due_time::text, 5) AS "dueTime",
-  to_char(planned_due_on, 'YYYY-MM-DD') AS "plannedOn", left(planned_due_time::text, 5) AS "plannedTime", done_at, cancelled_at, mode, forgot_ids`
+  to_char(planned_due_on, 'YYYY-MM-DD') AS "plannedOn", left(planned_due_time::text, 5) AS "plannedTime", done_at, cancelled_at, mode, forgot_ids, pronunciation_ids`
 const publicReview = ({ id, ordinal, revision, dueOn, dueTime, done_at, cancelled_at, forgot_ids }: ReviewRow): ReviewTask => (
   { id, ordinal, revision, dueOn, dueTime, doneAt: done_at?.getTime() ?? null, cancelledAt: cancelled_at?.getTime() ?? null, forgotCount: forgot_ids.length }
 )
+
+type FeedbackRow = Pick<ReviewRow, 'id' | 'ordinal' | 'mode' | 'forgot_ids' | 'pronunciation_ids'> & {
+  completed_on: string; started_at: number; wordbook_name: string; words: Word[]
+}
+
+async function readReviewFeedback(db: PoolClient, key: [string, string, string, string]) {
+  const { rows } = await db.query<FeedbackRow>(`SELECT r.id, r.ordinal, r.mode, r.forgot_ids, r.pronunciation_ids,
+    to_char(r.done_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD') AS completed_on,
+    (l.state->>'startedAt')::float8 AS started_at, b.name AS wordbook_name,
+    coalesce(l.state->'earlier'->'queue', '[]'::jsonb) || (l.state->'queue') AS words
+    FROM review_tasks r
+    JOIN lessons l ON (l.tenant_id, l.id) = (r.tenant_id, r.lesson_id)
+    JOIN wordbooks b ON (b.tenant_id, b.id) = (r.tenant_id, r.wordbook_id)
+    WHERE r.tenant_id = $1 AND r.student_id = $2 AND l.finished_at IS NOT NULL
+      AND r.done_at >= ($3::date::timestamp AT TIME ZONE 'Asia/Shanghai')
+      AND r.done_at < (($4::date + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')
+    ORDER BY r.done_at, r.id`, key)
+  const { rows: [saved] } = await db.query<{ comment: string }>(`SELECT comment FROM review_feedback
+    WHERE tenant_id = $1 AND student_id = $2 AND from_day = $3 AND to_day = $4`, key)
+  const records = rows.map((row) => {
+    const words = new Map(row.words.map(({ id, word, meaning }) => [id, { word, meaning }]))
+    const marked = (ids: string[]) => ids.flatMap((id) => words.get(id) ?? [])
+    return {
+      id: row.id, ordinal: row.ordinal, mode: row.mode, completedOn: row.completed_on, startedAt: row.started_at,
+      wordbookName: row.wordbook_name, total: words.size, forgotten: marked(row.forgot_ids), pronunciation: marked(row.pronunciation_ids),
+    }
+  })
+  return { records, comment: saved?.comment ?? '' }
+}
 
 async function lessonReviews(db: PoolClient, tenantId: string, lessonId: string) {
   const { rows } = await db.query<ReviewRow>(`SELECT ${reviewColumns} FROM review_tasks WHERE tenant_id = $1 AND lesson_id = $2 ORDER BY ordinal`, [tenantId, lessonId])
@@ -137,22 +185,75 @@ async function readNotes(db: PoolClient, actor: Actor, pair: Pair) {
   return Object.fromEntries(rows.map(({ word_id, body }) => [word_id, body]))
 }
 
-function eligibleWords(book: Book, progress: Map<string, Status>): Word[] {
+function uniqueBookWords(entries: BookEntry[]): Word[] {
   const words = new Map<string, Word>()
-  for (const entry of book.words) {
+  for (const entry of entries) {
     const id = bookWordId(entry)
     if (!words.has(id)) words.set(id, { ...entry, id, phonetic: entry.phonetic ?? '', pos: entry.pos ?? '', unit: entry.unit ?? '' })
   }
-  return [...[...words.values()].filter(({ id }) => progress.get(id) === 'unmastered'),
-    ...[...words.values()].filter(({ id }) => !progress.has(id))]
+  return [...words.values()]
 }
 
-export function registerLessonRoutes(app: FastifyInstance, pool: Pool, requireActor: (request: FastifyRequest) => Promise<Actor>) {
+async function readProgress(db: PoolClient, tenantId: string, pair: Pair) {
+  const { rows } = await db.query<{ word_id: string; status: Status }>(`SELECT word_id, status FROM learning_progress
+    WHERE tenant_id = $1 AND student_id = $2 AND wordbook_id = $3`, [tenantId, pair.studentId, pair.wordbookId])
+  return new Map(rows.map(({ word_id, status }) => [word_id, status]))
+}
+
+function bookProgress(entries: BookEntry[], progress: Map<string, Status>) {
+  const words = uniqueBookWords(entries)
+  const passed = words.filter(({ id }) => progress.get(id) === 'known' || progress.get(id) === 'learned').length
+  const unmastered = words.filter(({ id }) => progress.get(id) === 'unmastered').length
+  return { total: words.length, passed, unmastered, untouched: words.length - passed - unmastered }
+}
+
+async function pendingLesson(db: PoolClient, tenantId: string, { studentId, wordbookId }: Pair) {
+  const { rows: [draft] } = await db.query<LessonRow>(`SELECT ${columns} FROM lessons
+    WHERE tenant_id = $1 AND student_id = $2 AND wordbook_id = $3 AND finished_at IS NULL`, [tenantId, studentId, wordbookId])
+  return draft
+}
+
+async function selectPretestWords(db: PoolClient, tenantId: string, input: Pair, book: Book, units: Set<string>) {
+  const availableUnits = new Set(book.words.map(({ unit }) => unit ?? ''))
+  if ([...units].some((unit) => !availableUnits.has(unit))) throw new HttpIssue(400, '所选单元已不在词库中，请重新选择')
+  const progress = await readProgress(db, tenantId, input)
+  const words = uniqueBookWords(units.size ? book.words.filter(({ unit }) => units.has(unit ?? '')) : book.words)
+  return [...words.filter(({ id }) => progress.get(id) === 'unmastered'), ...words.filter(({ id }) => !progress.has(id))]
+}
+
+export function registerLessonRoutes(app: FastifyInstance, pool: Pool, requireActor: (request: FastifyRequest) => Promise<Actor>, voice: YoudaoAudio | null) {
   async function actorOf(request: FastifyRequest) {
     const actor = await requireActor(request)
     if (actor.role === 'academic') throw new HttpIssue(403, '教务账号不能访问课堂内容')
     return actor
   }
+
+  function pronunciations(book: Book, words: Word[]) {
+    return voice && book.builtIn ? { pronunciation: voice.index(words) } : {}
+  }
+
+  function lessonWithVoice(row: LessonRow, book: Book) {
+    const { lesson } = envelope(row, book)
+    if (!voice || !book.builtIn) return { lesson }
+    const { pretestWords, queue, earlier } = row.state
+    return { lesson: { ...lesson, ...pronunciations(book, [...pretestWords, ...queue, ...(earlier?.queue ?? [])]) } }
+  }
+
+  app.post('/api/lessons/voice-preview', async (request) => {
+    const actor = await actorOf(request)
+    const input = startSchema.parse(request.body)
+    return withActor(pool, actor, 'read', async (db) => {
+      const book = await lockAccess(db, actor, input, false)
+      if (!voice || !book.builtIn) return { urls: [], missing: 0, enabled: false }
+      const draft = await pendingLesson(db, actor.tenantId, input)
+      const state = draft?.state ?? createLesson({ ...input, id: '', now: 0,
+        pretestWords: await selectPretestWords(db, actor.tenantId, input, book, new Set(input.units)),
+      })
+      const first = lessonVoiceWindow(state)
+      const index = voice.index(first)
+      return { urls: [...new Set(Object.values(index))], missing: first.length - Object.keys(index).length, enabled: true }
+    })
+  })
 
   app.post('/api/lessons', async (request) => {
     const actor = await actorOf(request)
@@ -160,17 +261,15 @@ export function registerLessonRoutes(app: FastifyInstance, pool: Pool, requireAc
     return withActor(pool, actor, 'write', async (db) => {
       const book = await lockAccess(db, actor, input, true)
       const values = [actor.tenantId, input.studentId, input.wordbookId]
-      const { rows: [draft] } = await db.query<LessonRow>(`SELECT ${columns} FROM lessons
-        WHERE tenant_id = $1 AND student_id = $2 AND wordbook_id = $3 AND finished_at IS NULL`, values)
-      if (draft) return envelope(draft, book)
-      const { rows } = await db.query<{ word_id: string; status: Status }>(`SELECT word_id, status FROM learning_progress
-        WHERE tenant_id = $1 AND student_id = $2 AND wordbook_id = $3`, values)
-      const pretestWords = eligibleWords(book, new Map(rows.map(({ word_id, status }) => [word_id, status])))
-      if (pretestWords.length === 0) throw new HttpIssue(409, '这本词库没有需要继续学习的词')
-      const state = createLesson({ ...input, id: randomUUID(), pretestWords, now: Date.now() })
+      const draft = await pendingLesson(db, actor.tenantId, input)
+      if (draft) return lessonWithVoice(draft, book)
+      const units = new Set(input.units)
+      const pretestWords = await selectPretestWords(db, actor.tenantId, input, book, units)
+      if (pretestWords.length === 0) throw new HttpIssue(409, units.size ? '所选单元没有需要继续学习的词' : '这本词库没有需要继续学习的词')
+      const state = createLesson({ ...input, units: [...units], id: randomUUID(), pretestWords, now: Date.now() })
       const { rows: [row] } = await db.query<LessonRow>(`INSERT INTO lessons (tenant_id, student_id, wordbook_id, id, state)
         VALUES ($1, $2, $3, $4, $5) RETURNING ${columns}`, [...values, state.id, state])
-      return envelope(row!, book)
+      return lessonWithVoice(row!, book)
     })
   })
   app.get('/api/lessons/:id', async (request) => {
@@ -178,7 +277,7 @@ export function registerLessonRoutes(app: FastifyInstance, pool: Pool, requireAc
     const { id } = idSchema.parse(request.params)
     return withActor(pool, actor, 'read', async (db) => {
       const { row, book } = await getLesson(db, actor, id, false)
-      return envelope(row, book)
+      return lessonWithVoice(row, book)
     })
   })
   app.get('/api/lessons/:id/notes', async (request) => {
@@ -216,6 +315,33 @@ export function registerLessonRoutes(app: FastifyInstance, pool: Pool, requireAc
         WHERE l.tenant_id = $1 AND l.student_id = $2 AND l.finished_at IS NOT NULL
         ORDER BY l.finished_at DESC, l.id LIMIT 50`, [actor.tenantId, id])
       return { lessons: rows.map(({ finished_at, ...rest }) => ({ ...rest, finishedAt: finished_at.getTime() })) }
+    })
+  })
+  app.get('/api/students/:id/progress', async (request) => {
+    const actor = await actorOf(request)
+    const { id } = idSchema.parse(request.params)
+    return withActor(pool, actor, 'read', async (db) => {
+      if (!await lockAssignedStudent(db, actor, id, false)) throw inaccessible()
+      const key = [actor.tenantId, id]
+      const { rows: books } = await db.query<{ id: string; name: string; words: BookEntry[]; draft: boolean; draft_units: string[] }>(`
+        SELECT b.id, b.name, b.words, l.id IS NOT NULL AS draft, coalesce(l.state->'units', '[]'::jsonb) AS draft_units
+        FROM student_wordbooks sw JOIN wordbooks b ON (b.tenant_id, b.id) = (sw.tenant_id, sw.wordbook_id)
+        LEFT JOIN lessons l ON (l.tenant_id, l.student_id, l.wordbook_id) = (sw.tenant_id, sw.student_id, sw.wordbook_id)
+          AND l.finished_at IS NULL
+        WHERE sw.tenant_id = $1 AND sw.student_id = $2 ORDER BY b.name, b.id`, key)
+      const { rows: statuses } = await db.query<{ wordbook_id: string; word_id: string; status: Status }>(`SELECT wordbook_id, word_id, status
+        FROM learning_progress WHERE tenant_id = $1 AND student_id = $2`, key)
+      const byBook = new Map<string, Map<string, Status>>()
+      for (const { wordbook_id, word_id, status } of statuses) {
+        let words = byBook.get(wordbook_id)
+        if (!words) byBook.set(wordbook_id, words = new Map())
+        words.set(word_id, status)
+      }
+      return { books: books.map(({ id, name, words, draft, draft_units }) => ({
+        id, name, ...bookProgress(words, byBook.get(id) ?? new Map()),
+        units: [...new Set(words.map(({ unit }) => unit ?? ''))].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })),
+        draft, draftUnits: draft_units,
+      })) }
     })
   })
   app.get('/api/lessons/:id/reviews', async (request) => {
@@ -277,7 +403,7 @@ export function registerLessonRoutes(app: FastifyInstance, pool: Pool, requireAc
     const { day, bucket, cursor } = reviewAgendaQuery.parse(request.query)
     return withActor(pool, actor, 'read', async (db) => {
       const { rows: [page] } = await db.query<AgendaPage>(`WITH eligible AS NOT MATERIALIZED (
-        SELECT r.id, r.ordinal, r.revision, r.due_on, r.due_time, r.done_at,
+        SELECT r.id, r.ordinal, r.revision, r.due_on, r.due_time, r.done_at, r.student_id,
           coalesce(r.due_time, time '24:00') AS sort_time, s.name AS student_name, b.name AS wordbook_name,
           (l.state->>'startedAt')::float8 AS started_at
         FROM review_tasks r
@@ -293,7 +419,7 @@ export function registerLessonRoutes(app: FastifyInstance, pool: Pool, requireAc
       SELECT count(*)::int AS total, count(*) FILTER (WHERE done_at IS NULL)::int AS pending,
         (SELECT coalesce(jsonb_agg(jsonb_build_object(
           'id', id, 'ordinal', ordinal, 'revision', revision, 'dueOn', to_char(due_on, 'YYYY-MM-DD'),
-          'dueTime', left(due_time::text, 5), 'studentName', student_name, 'wordbookName', wordbook_name,
+          'dueTime', left(due_time::text, 5), 'studentId', student_id, 'studentName', student_name, 'wordbookName', wordbook_name,
           'startedAt', started_at, 'doneAt', trunc(extract(epoch FROM done_at) * 1000)
         ) ORDER BY due_on, sort_time, id), '[]'::jsonb) FROM page) AS tasks FROM eligible`,
       [actor.tenantId, actor.id, day, ...(cursor ?? [null, null, null]), reviewAgendaPageSize + 1])
@@ -306,12 +432,43 @@ export function registerLessonRoutes(app: FastifyInstance, pool: Pool, requireAc
       }
     })
   })
+  async function feedbackFor(request: FastifyRequest, access: 'read' | 'export') {
+    const actor = await actorOf(request)
+    const { id } = idSchema.parse(request.params)
+    const { from, to } = feedbackRange.parse(request.query)
+    return withActor(pool, actor, access, async (db) => {
+      const student = await lockAssignedStudent(db, actor, id, false)
+      if (!student) throw new HttpIssue(404, '找不到可访问的学生')
+      const { name: studentName, ...profile } = student
+      return { studentName, teacherName: actor.name, ...profile, from, to,
+        ...await readReviewFeedback(db, [actor.tenantId, id, from, to]) }
+    })
+  }
+  app.get('/api/students/:id/review-feedback', (request) => feedbackFor(request, 'read'))
+  app.post('/api/students/:id/review-feedback/export', (request) => feedbackFor(request, 'export'))
+  app.put('/api/students/:id/review-feedback', async (request) => {
+    const actor = await actorOf(request)
+    const { id } = idSchema.parse(request.params)
+    const { from, to } = feedbackRange.parse(request.query)
+    const { comment } = feedbackComment.parse(request.body)
+    return withActor(pool, actor, 'write', async (db) => {
+      if (!await lockAssignedStudent(db, actor, id, true)) throw new HttpIssue(404, '找不到可访问的学生')
+      await db.query(`INSERT INTO review_feedback (tenant_id, student_id, from_day, to_day, comment)
+        VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, student_id, from_day, to_day)
+        DO UPDATE SET comment = excluded.comment`, [actor.tenantId, id, from, to, comment])
+      return { comment }
+    })
+  })
   app.get('/api/reviews/:id', async (request) => {
     const actor = await actorOf(request)
     const { id } = idSchema.parse(request.params)
     return withActor(pool, actor, 'read', async (db) => {
       const { review, book, row } = await reviewWithLesson(db, actor, id, false)
-      return { review: publicReview(review), studentName: book.studentName, words: review.cancelled_at ? [] : studiedWords(row) }
+      const result = review.done_at !== null && review.mode !== null
+        ? { mode: review.mode, forgotIds: review.forgot_ids, pronunciationIds: review.pronunciation_ids }
+        : null
+      const words = review.cancelled_at ? [] : studiedWords(row)
+      return { review: publicReview(review), studentName: book.studentName, words, result, ...pronunciations(book, words) }
     })
   })
   app.patch('/api/reviews/:id', async (request) => {
@@ -343,23 +500,27 @@ export function registerLessonRoutes(app: FastifyInstance, pool: Pool, requireAc
   app.post('/api/reviews/:id/finish', async (request) => {
     const actor = await actorOf(request)
     const { id } = idSchema.parse(request.params)
-    const { mode, forgotIds } = reviewResultInput.parse(request.body)
+    const { mode, forgotIds, pronunciationIds } = reviewResultInput.parse(request.body)
     return withActor(pool, actor, 'write', async (db) => {
       const { review, pair, row } = await reviewWithLesson(db, actor, id, true)
       if (review.cancelled_at) throw new HttpIssue(409, '这次复习已取消，不能提交结果')
       const words = studiedWords(row)
       const allowed = new Set(words.map((word) => word.id))
       const forgot = [...new Set(forgotIds)].sort()
-      if (!words.length || forgot.some((wordId) => !allowed.has(wordId))) throw new HttpIssue(400, '结果包含不属于本次复习的单词')
+      const pronunciation = [...new Set(pronunciationIds)].sort()
+      if (!words.length || [...forgot, ...pronunciation].some((wordId) => !allowed.has(wordId))) {
+        throw new HttpIssue(400, '结果包含不属于本次复习的单词')
+      }
       if (review.done_at) {
-        if (mode !== review.mode || forgot.length !== review.forgot_ids.length || forgot.some((id, i) => id !== review.forgot_ids[i])) {
+        if (mode !== review.mode || forgot.join(',') !== review.forgot_ids.join(',') ||
+          pronunciation.join(',') !== review.pronunciation_ids.join(',')) {
           throw new HttpIssue(409, '这次复习已保存，关闭后可查看最新结果')
         }
         return { review: publicReview(review) }
       }
       const key = [actor.tenantId, id]
-      const { rows: [done] } = await db.query<ReviewRow>(`UPDATE review_tasks SET done_at = now(), mode = $3, forgot_ids = $4
-        WHERE tenant_id = $1 AND id = $2 AND done_at IS NULL RETURNING ${reviewColumns}`, [...key, mode, forgot])
+      const { rows: [done] } = await db.query<ReviewRow>(`UPDATE review_tasks SET done_at = now(), mode = $3, forgot_ids = $4, pronunciation_ids = $5
+        WHERE tenant_id = $1 AND id = $2 AND done_at IS NULL RETURNING ${reviewColumns}`, [...key, mode, forgot, pronunciation])
       if (!done) throw new HttpIssue(409, '这次复习已保存，请重新载入')
       if (forgot.length) await db.query(`INSERT INTO learning_progress (tenant_id, student_id, wordbook_id, word_id, status)
         SELECT $1, $2, $3, word_id, 'unmastered' FROM unnest($4::text[]) AS words(word_id)
@@ -379,6 +540,36 @@ export function registerLessonRoutes(app: FastifyInstance, pool: Pool, requireAc
       return { studentName: book.studentName, finishedAt: row.finished_at.getTime(), words: queue,
         unmastered: queue.filter((_, i) => marks[i] === false).map(({ id }) => id),
         notes: Object.fromEntries(queue.flatMap(({ id }) => notes[id] ? [[id, notes[id]]] : [])) }
+    })
+  })
+  async function lessonFeedback(request: FastifyRequest, access: 'read' | 'export') {
+    const actor = await actorOf(request)
+    const { id } = idSchema.parse(request.params)
+    return withActor(pool, actor, access, async (db) => {
+      const { row, book, pair } = await getLesson(db, actor, id, false)
+      if (!row.finished_at) throw new HttpIssue(409, '请先完成这节课')
+      const { queue, marks, known } = lessonTotals(row.state)
+      const progress = await readProgress(db, actor.tenantId, pair)
+      return {
+        studentName: book.studentName, teacherName: actor.name, ...book.profile, wordbookName: book.wordbookName,
+        startedAt: row.state.startedAt, finishedAt: row.finished_at.getTime(), studied: queue.length,
+        pretestKnown: known.length, mastered: marks.filter((mark) => mark === true).length,
+        unmastered: marks.filter((mark) => mark === false).length,
+        bookProgress: bookProgress(book.words, progress), comment: row.teacher_comment,
+      }
+    })
+  }
+  app.get('/api/lessons/:id/feedback', (request) => lessonFeedback(request, 'read'))
+  app.post('/api/lessons/:id/feedback/export', (request) => lessonFeedback(request, 'export'))
+  app.put('/api/lessons/:id/feedback', async (request) => {
+    const actor = await actorOf(request)
+    const { id } = idSchema.parse(request.params)
+    const { comment } = feedbackComment.parse(request.body)
+    return withActor(pool, actor, 'write', async (db) => {
+      const { row } = await getLesson(db, actor, id, true)
+      if (!row.finished_at) throw new HttpIssue(409, '请先完成这节课')
+      await db.query('UPDATE lessons SET teacher_comment = $3 WHERE tenant_id = $1 AND id = $2', [actor.tenantId, id, comment])
+      return { comment }
     })
   })
   app.patch('/api/lessons/:id', async (request) => {

@@ -45,7 +45,7 @@ export function WordRow({
   ].filter(Boolean).join(' ')
 
   return (
-    <div className={className} data-row={number}>
+    <div className={className} data-row={number} data-voice-id={word.id}>
       <button type="button" className="row-main" onClick={onClick} disabled={!onClick}>
         <span className="row-no num">{number}</span>
         <span className="row-en">{showEnglish ? word.word : '···'}</span>
