@@ -8,6 +8,7 @@ Type=simple
 User=wordclass
 Group=wordclass
 WorkingDirectory=/opt/wordclass-online
+Environment=HOME=/var/lib/wordclass
 EnvironmentFile=/etc/wordclass/env
 ExecStart=/usr/bin/pnpm --filter @wordclass/server start
 Restart=on-failure

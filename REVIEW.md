@@ -24,12 +24,20 @@ wordclass-online/
 │   ├── 012_review_feedback.up.sql       — 增加发音标记和指定日期范围的复习点评。
 │   ├── 013_lesson_feedback.up.sql       — 增加正课点评。
 │   ├── 014_student_profile.up.sql       — 增加年级和代课老师姓名。
-│   └── 015_private_wordbook_updates.up.sql — 授权更新自建词库词条。
+│   ├── 015_private_wordbook_updates.up.sql — 授权更新自建词库词条。
+│   ├── 016_staff_lifecycle.up.sql       — 增加员工停用字段与账号启停安全函数。
+│   └── 017_platform_workspace_admin.up.sql — 增加平台删除工作区与管理工作区管理员安全函数。
+├── scripts/
+│   ├── db-snapshot.mjs                  — 数据库安全备份（0600、排除会话）与独立库恢复脚本。
+│   └── provision-prod-db.sql            — 生产运行角色 wordclass_service 最小权限初始化脚本。
+├── deploy/                              — Caddy 自动 HTTPS、systemd 守护与生产环境变量模板。
+├── docs/deploy-runbook.md               — Ubuntu 24.04 生产部署、定时备份、迁移与回滚手册。
 └── apps/server/
     ├── src/
-    │   ├── main.ts                      — 本地服务启动入口。
-    │   ├── local-config.ts              — 本地配置和待接入入口的生产配置校验。
-    │   ├── app.ts                       — 组装 Fastify、请求边界、会话入口和路由。
+    │   ├── main.ts                      — 服务启动入口（接入 appConfig 本地/生产校验）。
+    │   ├── local-config.ts              — 本地配置与生产 HTTPS / 代理令牌 / 数据库角色校验。
+    │   ├── app.ts                       — 组装 Fastify、代理边界、限流、健康检查、会话与静态资源缓存。
+    │   ├── rate-limit.ts                — 登录接口滑动窗口防暴力破解限流器。
     │   ├── auth.ts                      — 验证密码、创建和查找工作区会话。
     │   ├── db/workspace.ts              — 管理租户事务、角色上下文和订阅写入限制。
     │   ├── workspace-routes.ts          — 管理学生、负责人、成员和工作区词库。
@@ -72,14 +80,14 @@ wordclass-online/
 
 | 接口 | 作用 |
 |---|---|
-| `/api/login`、`/api/logout`、`/api/me` | 工作区登录和会话。 |
-| `/api/teachers`、`/api/staff`、`/api/students`、`/api/wordbooks` | 学生、人员、负责人、词库授权和词库管理。 |
+| `/api/login`、`/api/logout`、`/api/me`、`/api/account/password`、`/healthz` | 工作区登录、会话、首次/自行改密与回环健康检查。 |
+| `/api/teachers`、`/api/staff`、`/api/staff/:id`、`/api/staff/:id/reset-password`、`/api/students`、`/api/wordbooks` | 学生、人员创建/启停/重置密码、负责人、词库授权和词库管理。 |
 | `/api/lessons`、`/api/lessons/:id`、`/api/lessons/:id/finish` | 开课、恢复草稿、提交动作、结课写入。 |
 | `/api/students/:id/lessons`、`/api/students/:id/progress`、`/api/lessons/:id/notes` | 上课记录、学习进度和单词笔记。 |
 | `/api/lessons/:id/reviews`、`/api/lessons/:id/reviews/rebuild`、`/api/reviews`、`/api/reviews/:id` | 生成与重排抗遗忘计划，读取日程，打开、改期、取消或完成单次复习。 |
 | `/api/lessons/:id/feedback`、`/api/students/:id/review-feedback`、`/api/lessons/:id/export` | 查看和保存点评，获取反馈或练习单的导出数据。 |
 | `/api/lessons/voice-preview`、`/api/voice/v1` | 预览开课前的发音地址。磁盘模式下，音频接口校验会话及签发地址后返回 MP3。 |
-| `/api/platform/*` | 平台登录、工作区管理、续费及系统词库发布。 |
+| `/api/platform/*` | 平台登录、工作区开通/停用/删除、工作区管理员增删改密、续费及系统词库发布。 |
 
 ## 高风险文件清单
 
@@ -115,7 +123,7 @@ wordclass-online/
 | 检查 | 2026-11-24 结果 |
 |---|---|
 | 全量类型检查、前端类型检查、lint | 全部通过（0 errors, 0 warnings）。 |
-| 全量测试 | 6/6 测试文件、54/54 用例全部通过（含生产代理边界与 Secure Cookie、备份恢复与 RLS 隔离、员工随机临时密码/首次改密/重置/停用、健康检查与登录限流、016 迁移升降级）。 |
+| 全量测试 | 6/6 测试文件、55/55 用例全部通过（含生产代理边界与 Secure Cookie、备份恢复与 RLS 隔离、员工随机临时密码/首次改密/重置/启停、平台管理工作区管理员与删除工作区、健康检查与登录限流、017 迁移升降级）。 |
 | 本地浏览器验证 | 已在测试数据上验证正课评价、两类 PNG 反馈、复习已完成回看、1–10 次选择的三个入口，以及真实有道音频首次加载和重复点击。 |
 | 目标服务器与会议共享 | 首尔实例的部署上线、外网并发、真实设备的首屏准备时间、会议共享声音和恢复演练待验收（部署手册见 [deploy-runbook.md](docs/deploy-runbook.md)）。 |
 
