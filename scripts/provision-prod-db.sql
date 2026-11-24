@@ -1,12 +1,14 @@
 -- 词课堂在线版 · 生产数据库最小权限初始化脚本
 -- 使用方法（以 postgres 超级用户在完成 migrate up 之后执行）：
---   psql -v ON_ERROR_STOP=1 -v service_password="'替换成强随机密码'" -d wordclass -f scripts/provision-prod-db.sql
+--   psql -v ON_ERROR_STOP=1 -v service_password='替换成强随机密码' -d wordclass -f scripts/provision-prod-db.sql
+
+SELECT set_config('wc.service_password', :'service_password', false);
 
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'wordclass_service') THEN
-    EXECUTE format('CREATE ROLE wordclass_service LOGIN NOINHERIT PASSWORD %L', :'service_password');
+    EXECUTE format('CREATE ROLE wordclass_service LOGIN NOINHERIT PASSWORD %L', current_setting('wc.service_password'));
   ELSE
-    EXECUTE format('ALTER ROLE wordclass_service LOGIN NOINHERIT PASSWORD %L', :'service_password');
+    EXECUTE format('ALTER ROLE wordclass_service LOGIN NOINHERIT PASSWORD %L', current_setting('wc.service_password'));
   END IF;
 END $$;
 
